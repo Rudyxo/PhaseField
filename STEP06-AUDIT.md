@@ -126,3 +126,7 @@ Recommend a local checkpoint after reviewing the diff and explicitly including t
 ## H. Decision
 
 Step 06 is ready to close for the local demo. Step 07 can begin separately. No next-stage work was started.
+
+## I. Addendum · live typed-note validation (20 December 2026)
+
+The project owner ran `bun run check:gemini` once on the laptop. Result: `PASS gemini-3.8-flash` with outlet, known SKU, unmapped product and no-balance checks all true and two order lines. Elapsed 61,645 ms for that single request. This is one observation, not an average or a guarantee. It covers one typed fictional note only; microphone audio for this scenario and a note that states a balance remain unvalidated live. The call was not repeated. This supersedes the earlier BLOCKED command-environment diagnostic for the typed path.

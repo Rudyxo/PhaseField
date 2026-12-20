@@ -37,6 +37,15 @@ recordings/
 *.m4a
 *.aac
 *.amr
+*.aif
+*.aiff
+*.caf
+*.wma
+*.3gp
+*.oga
+*.m4b
+*.pcm
+*.raw
 *.ogg
 *.opus
 *.flac
