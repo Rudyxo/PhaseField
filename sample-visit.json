@@ -1,0 +1,15 @@
+{
+  "asOf":"2026-12-20T11:30:00+05:30",
+  "draft":{
+    "transcript":"Vaishali Nagar wale Gupta General Store gaya tha. Parle-G das rupaye wale das carton, nahi, aath carton final. Monaco das wala abhi nahi chahiye. Atharah hazaar purana baki hai. Manish ji Friday ko das hazaar UPI karenge. Baaki ki date confirm nahi hai. Britannia paanch percent extra margin de raha hai. Frooti 200 ml khatam hai. Friday ko payment follow-up karna hai.",
+    "discussion":"The buyer revised the Parle-G order to eight cartons and declined Monaco. A partial payment was promised. A competitor offer and a stock-out were reported.",
+    "customer":{"name":"Gupta General Store","outletId":"SHOP_03","evidence":"Vaishali Nagar wale Gupta General Store"},
+    "orders":[{"name":"Parle-G ₹10","skuId":"SKU_01","quantity":8,"unit":"carton","previousQuantity":10,"previousEvidence":"Parle-G das rupaye wale das carton","evidence":"Parle-G das rupaye wale das carton, nahi, aath carton final"}],
+    "declined":[{"name":"Monaco ₹10","skuId":"SKU_02","evidence":"Monaco das wala abhi nahi chahiye"}],
+    "commitments":[{"person":"Manish ji","action":"Pay by UPI","amount":10000,"date":"2026-12-25","dateText":"Friday","evidence":"Manish ji Friday ko das hazaar UPI karenge"}],
+    "nextActions":[{"detail":"Follow up on the payment on Friday","dateText":"Friday","evidence":"Friday ko payment follow-up karna hai"}],
+    "competitorSignals":[{"detail":"Britannia offered 5% extra margin","evidence":"Britannia paanch percent extra margin de raha hai"}],
+    "stockOuts":[{"name":"Frooti 200 ml","skuId":"SKU_17","evidence":"Frooti 200 ml khatam hai"}],
+    "questions":["When will the rest of the outstanding balance be paid?"]
+  }
+}
