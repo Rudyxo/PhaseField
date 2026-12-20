@@ -43,7 +43,11 @@ test('same draft id confirmed twice returns the first result and creates no dupl
   expect({ ...second, replayed: false }).toEqual(first)
   expect(visitCount()).toBe(41)
   expect(sql('SELECT qty FROM lines WHERE visit=?', draftId)).toEqual([{ qty: 8 }])
-  expect([count('visit_extractions'), count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([1, 1, 1, 2])
+  // Step 04 mirrors the seeded visits into these tables, so rows are counted for this visit only.
+  const forVisit = (table: string) => sql('SELECT COUNT(*) n FROM ' + table + ' WHERE visit=?', draftId)[0].n as number
+  expect([count('visit_extractions'), forVisit('payment_promises'), forVisit('follow_ups'), forVisit('manager_alerts')]).toEqual([1, 1, 1, 2])
+  // The seeded mirror rows are untouched: 8 promises, 40 follow-ups and 6 alerts, plus this visit's rows.
+  expect([count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([9, 41, 8])
 })
 
 test('a missing or unknown customer blocks confirmation and saves nothing', () => {
@@ -197,7 +201,10 @@ test('a failure after the inserts rolls everything back and the retry still work
   const { draftId } = newDraft()
   expect(() => db.confirm(payload(draftId), now, () => { throw new Error('disk full') })).toThrow('disk full')
   expect(visitCount()).toBe(40)
-  expect([count('visit_extractions'), count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([0, 0, 0, 0])
+  // Seeded visits are mirrored into these tables since Step 04, so check this visit's rows and the seeded totals.
+  const forVisit = (table: string) => sql('SELECT COUNT(*) n FROM ' + table + ' WHERE visit=?', draftId)[0].n as number
+  expect([count('visit_extractions'), forVisit('payment_promises'), forVisit('follow_ups'), forVisit('manager_alerts')]).toEqual([0, 0, 0, 0])
+  expect([count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([8, 40, 6])
   expect(sql('SELECT * FROM lines WHERE visit=?', draftId)).toHaveLength(0)
   const retry = db.confirm(payload(draftId), now)
   expect(retry.replayed).toBeFalse()

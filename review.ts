@@ -1,7 +1,8 @@
 // Shared, DOM-free review logic. Used by the browser review screen AND re-run by the server on confirm.
 // Money rule: stored rupee values (stores.due, lines.price, visits.promised) are never rewritten.
 // New calculations convert whole rupees to integer paise once (paise()) and stay in integers.
-import { DAY, dayStart, istDate, sum, type Snapshot } from './model'
+import { DAY, committedRupees, dayStart, istDate, sum, type Snapshot } from './model'
+import type { RawLocation } from './location'
 
 export class InputError extends Error {}
 
@@ -118,6 +119,8 @@ export interface ConfirmPayload {
   promises: { person: string; action: string; amount: unknown; date: string | null; dateText: string; evidence: string }[]
   followUps: { detail: string; date: string | null; dateText: string; evidence: string }[]
   alerts: { kind: 'competitor' | 'stock-out'; detail: string; evidence: string }[]
+  // Raw reading only. The server classifies it against the registered outlet and ignores any client verdict.
+  location: RawLocation | null
 }
 
 // Structural checks for untrusted JSON. Semantic checks live in reviewErrors.
@@ -139,6 +142,13 @@ export function normalizePayload(raw: unknown): ConfirmPayload {
     if (v === undefined || v === null || v === '') return null
     if (typeof v !== 'string' || v.length > 10) throw new InputError('Invalid date.')
     return v
+  }
+  const location = (v: unknown): RawLocation | null => {
+    if (v === undefined || v === null) return null
+    const x = rec(v, 'location')
+    if (x.source !== 'device' && x.source !== 'sample') throw new InputError('Invalid location source.')
+    const n = (k: string) => typeof x[k] === 'number' && Number.isFinite(x[k]) ? x[k] as number : NaN
+    return { lat: n('lat'), lng: n('lng'), accuracy: n('accuracy'), capturedAt: n('capturedAt'), source: x.source }
   }
   const o = rec(raw, 'form')
   return {
@@ -165,7 +175,8 @@ export function normalizePayload(raw: unknown): ConfirmPayload {
       const x = rec(r, 'alert')
       if (x.kind !== 'competitor' && x.kind !== 'stock-out') throw new InputError('Invalid alert type.')
       return { kind: x.kind, detail: str(x.detail, 200, 'Alert'), evidence: str(x.evidence, 300, 'Evidence', true) }
-    })
+    }),
+    location: location(o.location)
   }
 }
 
@@ -208,7 +219,7 @@ export function reviewErrors(p: ConfirmPayload, db: Snapshot): string[] {
     else if (x.date < db.today) errs.push(n + 'the date cannot be in the past.')
   })
   if (shop) {
-    const already = sum(db.visits.filter(v => v.shop === shop.id), v => v.promised)
+    const already = committedRupees(db, shop.id)
     const now = sum(p.promises, x => validAmount(x.amount) ? x.amount : 0)
     if (now > shop.due - already) errs.push('Promised ' + inr(now) + ' exceeds the uncommitted balance of ' + inr(shop.due - already) + '.')
   }

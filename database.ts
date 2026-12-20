@@ -1,8 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { demoVisits, products, reps, stores } from './seed'
-import { dayStart, istDate, orderTotal, sum, type Product, type Rep, type Snapshot, type Store, type Visit } from './model'
+import { committedRupees, dayStart, istDate, orderTotal, promiseStatus, sum, type AlertView, type FollowUpView, type LocationView, type Product, type PromiseStatus, type PromiseView, type Rep, type Snapshot, type Store, type Visit } from './model'
 
-import { InputError, CARTON, normalizePayload, reviewErrors, paise, normalized, whatsappDraft, type SafeSummary } from './review'
+import { InputError, CARTON, normalizePayload, reviewErrors, paise, normalized, whatsappDraft, inr, inrPaise, type SafeSummary } from './review'
+import { classifyLocation } from './location'
 import type { DraftResult } from './draft-model'
 export { InputError }
 
@@ -10,6 +11,12 @@ export interface ConfirmResult {
   visitId: string; replayed: boolean; shopId: string; storeName: string; rep: string
   orderPaise: number; promisePaise: number; outstandingRupees: number
   lineCount: number; declinedCount: number; whatsapp: string
+  location: { status: string; reason: string; source: string | null }
+}
+export interface ReceiptResult {
+  receiptId: string; replayed: boolean; promiseId: string; shopId: string; storeName: string
+  amountPaise: number; receivedPaise: number; remainingPaise: number; status: PromiseStatus
+  outstandingRupees: number; demo: true
 }
 function check(condition: unknown, error: string): asserts condition {
   if (!condition) throw new InputError(error)
@@ -73,8 +80,36 @@ export class DemoStore {
         shop TEXT NOT NULL REFERENCES stores(id), rep TEXT NOT NULL REFERENCES reps(id),
         kind TEXT NOT NULL CHECK(kind IN ('competitor','stock-out')), detail TEXT NOT NULL, evidence TEXT
       );
+      -- Step 04. Demo-only simulated receipts. The primary key is the idempotency key. Original promises are never edited.
+      CREATE TABLE IF NOT EXISTS demo_receipts (
+        id TEXT PRIMARY KEY, promise TEXT NOT NULL REFERENCES payment_promises(id) ON DELETE CASCADE,
+        visit TEXT NOT NULL, shop TEXT NOT NULL, amount_paise INTEGER NOT NULL CHECK(amount_paise>0),
+        recorded_at INTEGER NOT NULL, recorded_by TEXT NOT NULL, due_after INTEGER NOT NULL, result TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS visit_locations (
+        visit TEXT PRIMARY KEY REFERENCES visits(id) ON DELETE CASCADE,
+        source TEXT, status TEXT NOT NULL CHECK(status IN ('near','outside','unknown')), reason TEXT NOT NULL,
+        distance_m INTEGER, accuracy_m REAL, captured_at INTEGER, lat REAL, lng REAL
+      );
     `)
     if (!this.db.query('SELECT 1 FROM demo_meta').get()) this.reset(now)
+    this.backfill()
+  }
+
+  // Seeded and manually logged visits only carry flat columns. Mirror them into the structured tables once,
+  // so promises, follow-ups and alerts are queried from one place. Idempotent and additive.
+  private backfill() {
+    this.db.exec(`
+      INSERT INTO payment_promises (id,visit,shop,rep,person,action,amount_paise,due_date,original_text,evidence)
+        SELECT v.id||':P1', v.id, v.shop, v.rep, NULL, 'Payment promise', v.promised*100, v.deadline, NULL, NULL
+        FROM visits v WHERE v.promised>0 AND v.deadline<>'' AND NOT EXISTS (SELECT 1 FROM payment_promises p WHERE p.visit=v.id);
+      INSERT INTO follow_ups (id,visit,shop,rep,detail,due_date,original_text,evidence)
+        SELECT v.id||':F1', v.id, v.shop, v.rep, v.next, NULL, NULL, NULL
+        FROM visits v WHERE v.next<>'' AND NOT EXISTS (SELECT 1 FROM follow_ups f WHERE f.visit=v.id);
+      INSERT INTO manager_alerts (id,visit,shop,rep,kind,detail,evidence)
+        SELECT v.id||':A1', v.id, v.shop, v.rep, CASE WHEN lower(v.alert) LIKE '%stock%' THEN 'stock-out' ELSE 'competitor' END, v.alert, NULL
+        FROM visits v WHERE v.alert<>'' AND NOT EXISTS (SELECT 1 FROM manager_alerts a WHERE a.visit=v.id);
+    `)
   }
   close() { this.db.close() }
 
@@ -88,13 +123,17 @@ export class DemoStore {
   reset(now = Date.now()) {
     this.drafts.clear()
     this.db.transaction(() => {
-      this.db.exec('DELETE FROM visits; DELETE FROM stores; DELETE FROM reps; DELETE FROM products; DELETE FROM demo_meta;')
+      // Every demo table is cleared explicitly (children first), not only through cascades. This database holds sandbox data only.
+      this.db.exec(`DELETE FROM demo_receipts; DELETE FROM visit_locations; DELETE FROM visit_extractions;
+        DELETE FROM payment_promises; DELETE FROM follow_ups; DELETE FROM manager_alerts;
+        DELETE FROM visits; DELETE FROM stores; DELETE FROM reps; DELETE FROM products; DELETE FROM demo_meta;`)
       for (const r of reps) this.db.query('INSERT INTO reps VALUES (?,?)').run(r.id, r.name)
       for (const s of stores) this.db.query('INSERT INTO stores VALUES (?,?,?,?,?,?,?,?,?)')
         .run(s.id,s.name,s.area,s.contact,s.phone,s.rep,s.due,s.lat,s.lng)
       for (const p of products) this.db.query('INSERT INTO products VALUES (?,?,?,?,?)')
         .run(p.id,p.name,p.pack,p.category,p.price)
       for (const v of demoVisits(now)) this.insert(v)
+      this.backfill()
       this.db.query('INSERT INTO demo_meta VALUES (?)').run(crypto.randomUUID())
     }).immediate()
   }
@@ -114,8 +153,45 @@ export class DemoStore {
       stores: this.db.query('SELECT * FROM stores ORDER BY id').all() as Store[],
       reps: this.db.query('SELECT * FROM reps ORDER BY id').all() as Rep[],
       products: this.db.query('SELECT * FROM products ORDER BY id').all() as Product[],
-      visits
+      visits,
+      ...this.extras(istDate(now))
     }
+  }
+
+  private extras(today: string) {
+    const all = <T>(sql: string) => this.db.query(sql).all() as T[]
+    const receipts = all<{ id: string; promise: string; amount_paise: number; recorded_at: number; recorded_by: string }>(
+      'SELECT id,promise,amount_paise,recorded_at,recorded_by FROM demo_receipts ORDER BY recorded_at, rowid')
+    const promises: PromiseView[] = all<any>('SELECT * FROM payment_promises ORDER BY rowid').map(p => {
+      const mine = receipts.filter(r => r.promise === p.id)
+      const receivedPaise = sum(mine, r => r.amount_paise)
+      const remainingPaise = p.amount_paise - receivedPaise
+      return { id: p.id, visit: p.visit, shop: p.shop, rep: p.rep, person: p.person, action: p.action,
+        amountPaise: p.amount_paise, receivedPaise, remainingPaise, dueDate: p.due_date,
+        status: promiseStatus(remainingPaise, receivedPaise, p.due_date, today),
+        receipts: mine.map(r => ({ id: r.id, amountPaise: r.amount_paise, at: r.recorded_at, by: r.recorded_by })) }
+    })
+    const followUps: FollowUpView[] = all<any>('SELECT id,visit,shop,rep,detail,due_date FROM follow_ups ORDER BY rowid')
+      .map(f => ({ id: f.id, visit: f.visit, shop: f.shop, rep: f.rep, detail: f.detail, dueDate: f.due_date }))
+    const alerts: AlertView[] = all<any>('SELECT id,visit,shop,rep,kind,detail,evidence FROM manager_alerts ORDER BY rowid')
+      .map(a => ({ id: a.id, visit: a.visit, shop: a.shop, rep: a.rep, kind: a.kind, detail: a.detail, evidence: !!a.evidence }))
+    const locations: LocationView[] = all<any>('SELECT visit,source,status,reason,distance_m,accuracy_m,captured_at FROM visit_locations')
+      .map(l => ({ visit: l.visit, source: l.source, status: l.status, reason: l.reason, distanceM: l.distance_m, accuracyM: l.accuracy_m, capturedAt: l.captured_at }))
+    const extractions = all<{ visit: string; original: string }>('SELECT visit, original FROM visit_extractions')
+    const questions: Record<string, number> = {}
+    for (const e of extractions) {
+      try { questions[e.visit] = JSON.parse(e.original).draft.questions.length } catch { questions[e.visit] = 0 }
+    }
+    return { promises, followUps, alerts, locations, ai: extractions.map(e => e.visit), questions }
+  }
+
+  // Stored original extraction (server copy) plus the human-reviewed final, for the customer timeline.
+  evidence(visit: string) {
+    const row = this.db.query('SELECT original, final FROM visit_extractions WHERE visit=?').get(visit) as { original: string; final: string } | null
+    if (!row) return { ai: false as const }
+    const original = JSON.parse(row.original), final = JSON.parse(row.final)
+    delete final.location
+    return { ai: true as const, source: original.source as string, transcript: original.draft.transcript as string, original: original.draft, final }
   }
 
   // The server keeps the original extraction itself, so confirmation never trusts a client-supplied original.
@@ -174,6 +250,13 @@ export class DemoStore {
         'INSERT INTO manager_alerts (id,visit,shop,rep,kind,detail,evidence) VALUES (?,?,?,?,?,?,?)')
         .run(p.draftId + ':A' + (i + 1), p.draftId, shop.id, p.rep, a.kind, a.detail, a.evidence))
 
+      // Location is classified here from the raw reading and the registered outlet. The client's opinion is never used.
+      const loc = p.location
+      const cls = classifyLocation(loc, shop, now)
+      const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : null
+      this.db.query('INSERT INTO visit_locations (visit,source,status,reason,distance_m,accuracy_m,captured_at,lat,lng) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(p.draftId, cls.source, cls.status, cls.reason, cls.distanceM, num(loc?.accuracy), num(loc?.capturedAt), num(loc?.lat), num(loc?.lng))
+
       const summary: SafeSummary = {
         store: shop.name,
         lines: lines.map(l => {
@@ -185,7 +268,8 @@ export class DemoStore {
         followUpDate: p.followUps.map(f => f.date).filter((d): d is string => !!d).sort()[0] ?? null
       }
       out = { visitId: p.draftId, replayed: false, shopId: shop.id, storeName: shop.name, rep: p.rep, orderPaise, promisePaise,
-        outstandingRupees: shop.due, lineCount: lines.length, declinedCount: p.declined.length, whatsapp: whatsappDraft(summary) }
+        outstandingRupees: shop.due, lineCount: lines.length, declinedCount: p.declined.length, whatsapp: whatsappDraft(summary),
+        location: { status: cls.status, reason: cls.reason, source: cls.source } }
       const final = { ...p, lines: lines.map(l => ({ ...l, amountPaise: l.qty * paise(l.price) })), orderPaise, promisePaise }
       this.db.query('INSERT INTO visit_extractions VALUES (?,?,?,?,?,?)')
         .run(p.draftId, p.draftId, JSON.stringify(draft.original), JSON.stringify(final), JSON.stringify(out), now)
@@ -193,6 +277,40 @@ export class DemoStore {
       fresh = true
     }).immediate()
     if (fresh) this.drafts.delete(p.draftId)
+    return out
+  }
+
+  // Demo-only, simulated receipt. Atomic and idempotent on receiptId. A promise alone never changes stores.due;
+  // a recorded receipt reduces it exactly once. No bank, UPI or gateway is involved.
+  recordReceipt(input: unknown, now = Date.now()): ReceiptResult {
+    const data = fields(input)
+    const receiptId = text(data.receiptId, 36)
+    check(/^[a-f0-9-]{36}$/i.test(receiptId), 'Invalid receipt identifier.')
+    check(data.confirm === 'RECORD_DEMO_RECEIPT', 'Confirm the simulated receipt before recording it.')
+    const promiseId = text(data.promise, 80)
+    let out!: ReceiptResult
+    this.db.transaction(() => {
+      const done = this.db.query('SELECT result FROM demo_receipts WHERE id=?').get(receiptId) as { result: string } | null
+      if (done) { out = { ...JSON.parse(done.result), replayed: true }; return }
+      const state = this.snapshot(now)
+      check(data.revision === state.revision, 'Demo changed. Reopen the record.')
+      const promise = state.promises.find(p => p.id === promiseId)
+      check(promise, 'This payment promise no longer exists.')
+      const amount = data.amount
+      check(typeof amount === 'number' && Number.isInteger(amount) && amount > 0, 'Enter a whole-rupee amount of ₹1 or more.')
+      const amountPaise = paise(amount)
+      check(amountPaise <= promise.remainingPaise, 'Receipt exceeds the remaining promise of ' + inrPaise(promise.remainingPaise) + '.')
+      const shop = state.stores.find(s => s.id === promise.shop)!
+      check(amount <= shop.due, 'Receipt exceeds the outstanding balance of ' + inr(shop.due) + '.')
+      const dueAfter = shop.due - amount
+      const receivedPaise = promise.receivedPaise + amountPaise
+      const remainingPaise = promise.remainingPaise - amountPaise
+      out = { receiptId, replayed: false, promiseId, shopId: shop.id, storeName: shop.name, amountPaise, receivedPaise, remainingPaise,
+        status: promiseStatus(remainingPaise, receivedPaise, promise.dueDate, state.today), outstandingRupees: dueAfter, demo: true }
+      this.db.query('INSERT INTO demo_receipts (id,promise,visit,shop,amount_paise,recorded_at,recorded_by,due_after,result) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(receiptId, promise.id, promise.visit, shop.id, amountPaise, now, 'Demo finance user (simulated)', dueAfter, JSON.stringify(out))
+      this.db.query('UPDATE stores SET due=? WHERE id=?').run(dueAfter, shop.id)
+    }).immediate()
     return out
   }
 
@@ -217,7 +335,7 @@ export class DemoStore {
         return {sku:product.id, qty, price:product.price}
       })
       const promised = data.promised
-      const already = sum(state.visits.filter(v => v.shop === shop.id), v => v.promised)
+      const already = committedRupees(state, shop.id)
       check(typeof promised === 'number' && Number.isInteger(promised) && promised>=0 && promised<=shop.due-already,
         'Promise exceeds the uncommitted balance.')
       const deadline = promised ? text(data.deadline,10) : ''
@@ -227,6 +345,7 @@ export class DemoStore {
       check(notes || lines.length || promised, 'Enter a note, order or payment promise.')
       this.insert({id,shop:shop.id,rep:shop.rep,at:now,lines,total:orderTotal(lines),notes,
         promised,deadline,next:text(data.next,200),alert:text(data.alert,160)})
+      this.backfill()
     }).immediate()
   }
 }

@@ -8,6 +8,7 @@ const root = import.meta.dir
 const assets = {
   '/style.css': 'style.css',
   '/voice.css': 'voice.css',
+  '/polish.css': 'polish.css',
   '/jaipur.svg': 'jaipur.svg',
   '/mark.svg': 'mark.svg',
 }
@@ -33,6 +34,8 @@ export async function launch(store: DemoStore, port = 3000, gemini: GeminiConfig
         if (path === '/client.js') return new Response(script,{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}})
         if (Object.hasOwn(assets,path)) return new Response(Bun.file(join(root, assets[path as keyof typeof assets])))
         if (path === '/api/demo') return json(store.snapshot())
+        const evidence = path.match(/^\/api\/visits\/([A-Za-z0-9_:-]{1,40})\/evidence$/)
+        if (evidence) return json(store.evidence(evidence[1]))
         if (path === '/api/drafts/sample') {
           const asked = url.searchParams.get('rep') || 'REP_01'
           const rep = store.snapshot().reps.some(r => r.id === asked) ? asked : 'REP_01'
@@ -53,7 +56,7 @@ export async function launch(store: DemoStore, port = 3000, gemini: GeminiConfig
           return json({error:'Could not process this note. Please retry.'},500)
         }
       }
-      if (req.method === 'POST' && ['/api/demo/reset','/api/demo/visits','/api/visits/confirm'].includes(path)) {
+      if (req.method === 'POST' && ['/api/demo/reset','/api/demo/visits','/api/visits/confirm','/api/receipts'].includes(path)) {
         if (req.headers.get('origin') !== url.origin || req.headers.get('content-type') !== 'application/json')
           return json({error:'Same-origin JSON required.'},403)
         try {
@@ -61,6 +64,7 @@ export async function launch(store: DemoStore, port = 3000, gemini: GeminiConfig
           if (body.length > 32768) return json({error:'Visit too large.'},413)
           const input = JSON.parse(body)
           if (path === '/api/visits/confirm') return json({ result: store.confirm(input), snapshot: store.snapshot() })
+          if (path === '/api/receipts') return json({ result: store.recordReceipt(input), snapshot: store.snapshot() })
           if (path.endsWith('/reset')) {
             if (input?.confirm !== 'RESET_DEMO' || input.revision !== store.snapshot().revision)
               throw new InputError('Confirm the demo reset again.')

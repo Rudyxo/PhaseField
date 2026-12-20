@@ -3,6 +3,7 @@
 import { icon as i } from './icons'
 import { sum, type Snapshot, type Store } from './model'
 import type { DraftResult } from './draft-model'
+import type { RawLocation } from './location'
 import {
   CARTON, normUnit, qtyError, reviewErrors, totals, inr, inrPaise, paise, readableDate,
   storeCandidates, productCandidates, type ConfirmPayload
@@ -50,7 +51,36 @@ button.pf-chip:hover{background:#dbe6ff}
 .pf-errors:empty{display:none}
 .pf-bubble{background:#dcf8c6;border-radius:12px;padding:10px 12px;white-space:pre-wrap;max-width:440px;margin:8px 0}
 .pf-excluded{color:var(--muted);text-decoration:line-through}
-@media(max-width:700px){.pf-main,.pf-grid{grid-template-columns:1fr 1fr}.pf-fin{grid-template-columns:1fr}}
+.pf-chip{min-height:32px}
+.pf-excerpt{font-size:14px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.pf-fielderr{font-size:13px;color:#b42318;font-weight:600;margin-top:6px;overflow-wrap:anywhere}
+.pf-fielderr:empty{display:none}
+.pf-fielderr:not(:empty)::before{content:"Fix this: ";font-weight:700}
+.pf-prodname{font-size:13px;color:#344054;overflow-wrap:anywhere;margin-top:6px}
+.pf-prodname:empty{display:none}
+.pf-fin>div:nth-child(2){border-color:#2454e6;background:#f5f8ff}
+.pf-corrbox{display:inline-grid;gap:1px;vertical-align:top;margin-right:4px}
+.pf-corrbox+.pf-corrbox{margin-left:4px}
+.pf-lab{display:block;font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
+.pf-bar{align-items:center;gap:10px 12px;flex-wrap:wrap;justify-content:flex-end;z-index:2;padding:12px 0 calc(12px + env(safe-area-inset-bottom))}
+.pf-bar-sum{display:grid;gap:1px;min-width:0;margin-right:auto}
+.pf-bar-sum sub{margin:0}
+.pf-bar-sum b{font-size:20px}
+.pf-bar-status{font-size:13px;font-weight:600}
+.pf-bar-status.bad{color:#b42318}
+.pf-bar-status.ok{color:#15803d}
+@media(max-width:700px){
+.pf-main{grid-template-columns:minmax(60px,1fr) minmax(88px,1.2fr) auto 44px}
+.pf-main>[data-f=sku]{grid-column:1/-1}
+.pf-grid{grid-template-columns:1fr}
+.pf-grid label[style]{grid-column:1/-1!important}
+.pf-grid .pf-x{justify-self:end}
+.pf-fin{grid-template-columns:1fr}
+.pf-x{width:44px;height:44px}
+.pf-review input,.pf-review select,.pf-review textarea{min-height:44px;font-size:16px}
+.pf-bar .btn{flex:1 1 40%}
+.pf-bar-sum{flex:1 1 100%}
+}
 `
 function ensureStyle() {
   if (typeof document === 'undefined' || document.getElementById('pf-review-css') || !document.head) return
@@ -91,7 +121,7 @@ function lineRow(o: OrderIn, db: Snapshot, manual = false) {
   const hints = o.skuId ? [] : productCandidates(o.name, db)
   const prod = (p: Snapshot['products'][number]) => `${esc(p.name)} · ${esc(p.pack)} · ${inr(p.price)}/carton`
   const correction = o.previousQuantity !== null && o.quantity !== null
-    ? `<div class="pf-corr"><span class="pf-old">${o.previousQuantity}</span> → <span class="pf-new">${o.quantity}</span>
+    ? `<div class="pf-corr"><span class="pf-corrbox"><span class="pf-lab">Superseded</span><span class="pf-old" aria-label="Superseded quantity ${o.previousQuantity}, not booked">${o.previousQuantity}</span></span> → <span class="pf-corrbox"><span class="pf-lab">Final · booked</span><span class="pf-new">${o.quantity} cartons</span></span>
         <small>The customer corrected this quantity. Only the final quantity is booked.</small></div>` : ''
   const chipList: Chip[] = manual ? [[null, '']]
     : o.previousQuantity !== null
@@ -106,7 +136,9 @@ function lineRow(o: OrderIn, db: Snapshot, manual = false) {
       <b class="pf-amt" data-f="amount">—</b>
       <button type="button" class="pf-x" data-rv="remove" aria-label="Remove order line">×</button>
     </div>${correction}
+    <div class="pf-prodname" data-f="prodname"></div>
     <div class="pf-flag" data-f="flag"></div>
+    <div class="pf-fielderr" data-f="err" role="alert"></div>
     ${hints.length ? `<div class="pf-hint">Possible matches: ${hints.map(p => `<button type="button" data-rv="pickSku" data-sku="${p.id}">${prod(p)}</button>`).join('')}</div>` : ''}
     ${chips(chipList)}</div>`
 }
@@ -139,7 +171,7 @@ export function reviewMarkup(res: DraftResult, db: Snapshot, repId: string) {
   const dateRow = (kind: 'promise' | 'followup', x: { dateText: string | null; date: string | null; evidence: string }, inner: string) =>
     `<div class="pf-row" data-${kind} data-datetext="${esc(x.dateText ?? '')}" data-ai-date="${x.date ?? ''}" data-ev="${esc(x.evidence)}">
       <div class="pf-grid">${inner}<button type="button" class="pf-x" data-rv="remove" aria-label="Remove">×</button></div>
-      <div class="pf-datenote" data-f="datenote"></div>${chips([[x.evidence, 'Evidence']])}</div>`
+      <div class="pf-datenote" data-f="datenote"></div><div class="pf-fielderr" data-f="err" role="alert"></div>${chips([[x.evidence, 'Evidence']])}</div>`
   const dateInput = (v: string | null) => `<label>Date (IST)<input data-f="date" type="date" min="${db.today}" value="${v ?? ''}"></label>`
   const sourceLabel = res.source === 'sample' ? 'Sample replay · No API call' : 'Live Gemini · ' + (res.source === 'text' ? 'Text' : 'Audio')
 
@@ -153,7 +185,7 @@ export function reviewMarkup(res: DraftResult, db: Snapshot, repId: string) {
       ${cands.length ? `<div class="pf-stores">${cands.map(card).join('')}</div>` : ''}
       <label>${cands.length ? 'Or choose another store' : 'Store'}<select id="pf-shop"><option value="">Select store…</option>
         ${db.stores.map(s => `<option value="${s.id}" ${s.id === pre ? 'selected' : ''}>${esc(s.name)} · ${esc(s.area)} · ${s.id}</option>`).join('')}</select></label>
-      <div class="pf-flag" id="pf-shop-note"></div></section>
+      <div class="pf-flag" id="pf-shop-note"></div><div class="pf-fielderr" id="pf-shop-err" role="alert"></div></section>
 
     <section class="pf-sec"><h3>Money · three separate things</h3><div class="pf-fin" id="pf-fin"></div>
       <sub>Server recalculates every total from database prices when you confirm. Promises are not payments.</sub></section>
@@ -181,19 +213,28 @@ export function reviewMarkup(res: DraftResult, db: Snapshot, repId: string) {
         <input data-f="detail" maxlength="200" aria-label="Alert" value="${esc(a.detail)}">
         <button type="button" class="pf-x" data-rv="remove" aria-label="Remove alert">×</button></div>${chips([[a.evidence, 'Evidence']])}</div>`).join('') || '<sub>No alerts.</sub>'}</section>
 
+    <section class="pf-sec"><h3>Visit location · optional</h3>
+      <sub>Why: to record whether this device was near the registered outlet. Your browser asks for permission only when you press the first button. Location is read once, never tracked in the background, and is not sent to Gemini or included in the WhatsApp message. Being near an outlet does not prove a meeting took place. You can skip it.</sub>
+      <div class="form-actions" style="justify-content:flex-start;margin-top:8px">
+        <button type="button" class="btn white" data-rv="locDevice">Use my device location</button>
+        <button type="button" class="btn white" data-rv="locSample">Use sample coordinates (demo)</button>
+        <button type="button" class="btn white" data-rv="locClear">Skip location</button></div>
+      <div class="pf-flag" id="pf-loc" role="status">No location will be saved. The visit can still be confirmed.</div></section>
+
     <section class="pf-sec"><h3>Visit notes</h3><textarea id="pf-notes" rows="3" maxlength="500">${esc(d.discussion)}</textarea>
       <details><summary>Original ${res.source === 'text' ? 'note' : 'transcript'} (unchanged)</summary><p>${esc(d.transcript)}</p></details></section>
 
     ${d.questions.length ? `<div class="questions"><strong>Needs clarification</strong>${d.questions.map(q => `<div>${esc(q)}</div>`).join('')}</div>` : ''}
     <ul class="pf-errors" id="pf-errors" role="alert"></ul>
     <div id="pf-server" role="alert" class="pf-errors" style="list-style:none;padding:0"></div>
-    <div class="form-actions">${res.source === 'sample' ? '' : `<button type="button" class="btn white" data-note="text">${i('edit')}Edit as text</button>`}
+    <div class="form-actions pf-bar"><div class="pf-bar-sum"><sub>Final booked value</sub><b id="pf-bar-total">—</b><span class="pf-bar-status" id="pf-bar-status" role="status"></span></div>
+      ${res.source === 'sample' ? '' : `<button type="button" class="btn white" data-note="text">${i('edit')}Edit as text</button>`}
       <button type="button" class="btn white" data-note="discard">${i('x')}Discard draft</button>
       <button type="button" class="btn primary" id="pf-confirm" data-rv="confirm">${i('check')}Confirm &amp; Update</button></div>
   </div>`
 }
 
-type Done = { replayed: boolean; storeName: string; orderPaise: number; promisePaise: number; outstandingRupees: number; lineCount: number; declinedCount: number; whatsapp: string }
+type Done = { location?: { status: string; reason: string; source: string | null }; replayed: boolean; storeName: string; orderPaise: number; promisePaise: number; outstandingRupees: number; lineCount: number; declinedCount: number; whatsapp: string }
 function successMarkup(r: Done) {
   return `<div class="pf-review"><div><span class="tag mint">${r.replayed ? 'Already confirmed · original result' : 'Saved'}</span></div>
     <h3>${esc(r.storeName)}</h3>
@@ -201,6 +242,7 @@ function successMarkup(r: Done) {
       <div><sub>Promised, not received</sub><b>${inrPaise(r.promisePaise)}</b></div>
       <div><sub>Outstanding (unchanged)</sub><b>${inr(r.outstandingRupees)}</b></div></div>
     <p>${r.declinedCount} declined item(s) recorded without booking.</p>
+    ${r.location ? `<p class="pf-flag">Location: ${esc(r.location.reason)} Location near an outlet does not prove a meeting took place.</p>` : ''}
     <section class="pf-sec"><h3>WhatsApp draft</h3>
       <sub>Customer-safe summary. Edit it, copy it and send it yourself. PhaseField never sends messages.</sub>
       <div class="pf-bubble" id="pf-wa-preview">${esc(r.whatsapp)}</div>
@@ -226,6 +268,17 @@ export function bindReview(dialog: HTMLDialogElement, res: DraftResult, db: Snap
   const field = (row: HTMLElement, f: string) => row.querySelector<HTMLInputElement>('[data-f="' + f + '"]')!
   const num = (v: string) => v === '' ? null : Number(v)
 
+  // Location is only ever read after an explicit button press. The server classifies it; nothing here decides near or far.
+  let locMode: 'none' | 'device' | 'sample' = 'none'
+  let device: RawLocation | null = null
+  const note = (msg: string) => { const el = dialog.querySelector('#pf-loc'); if (el) el.textContent = msg }
+  function currentLocation(): RawLocation | null {
+    if (locMode === 'device') return device
+    if (locMode !== 'sample') return null
+    const s = db.stores.find(x => x.id === q<HTMLSelectElement>('#pf-shop').value)
+    return s ? { lat: s.lat + 0.0004, lng: s.lng, accuracy: 15, capturedAt: Date.now(), source: 'sample' } : null
+  }
+
   function collect(): ConfirmPayload {
     return {
       draftId: res.draftId ?? '', revision: db.revision, rep: repId, shop: q<HTMLSelectElement>('#pf-shop').value,
@@ -236,7 +289,8 @@ export function bindReview(dialog: HTMLDialogElement, res: DraftResult, db: Snap
         date: field(r, 'date').value || null, dateText: r.dataset.datetext || '', evidence: r.dataset.ev || '' })),
       followUps: all('[data-followup]').map(r => ({ detail: field(r, 'detail').value, date: field(r, 'date').value || null,
         dateText: r.dataset.datetext || '', evidence: r.dataset.ev || '' })),
-      alerts: all('[data-alert]').map(r => ({ kind: r.dataset.kind as 'competitor' | 'stock-out', detail: field(r, 'detail').value, evidence: r.dataset.ev || '' }))
+      alerts: all('[data-alert]').map(r => ({ kind: r.dataset.kind as 'competitor' | 'stock-out', detail: field(r, 'detail').value, evidence: r.dataset.ev || '' })),
+      location: currentLocation()
     }
   }
 
@@ -252,6 +306,7 @@ export function bindReview(dialog: HTMLDialogElement, res: DraftResult, db: Snap
       const aiSku = r.dataset.aiSku || '', aiQty = r.dataset.aiQty || '', aiUnit = r.dataset.aiUnit || ''
       const edited = !r.dataset.manual && (aiSku !== field(r, 'sku').value || aiQty !== qv || normUnit(aiUnit) !== normUnit(field(r, 'unit').value))
       const ai = db.products.find(x => x.id === aiSku)
+      r.querySelector('[data-f="prodname"]')!.textContent = prod ? prod.name + ' · ' + prod.pack + ' · ' + inr(prod.price) + ' per carton' : ''
       r.classList.toggle('pf-edited', edited)
       r.querySelector('[data-f="flag"]')!.textContent = r.dataset.manual ? 'Manual line · no AI value, no transcript evidence'
         : edited ? 'Edited by you · AI proposed ' + (ai ? ai.name + ' · ' + ai.pack : 'no product') + ' × ' + (aiQty || '?') + ' ' + (aiUnit || 'unit unclear')
@@ -283,9 +338,23 @@ export function bindReview(dialog: HTMLDialogElement, res: DraftResult, db: Snap
     const errs = reviewErrors(p, db)
     if (!p.draftId) errs.unshift('This draft has no identifier. Create the draft again.')
     q('#pf-errors').innerHTML = errs.map(e => '<li>' + esc(e) + '</li>').join('')
+    // Show each message beside the field it belongs to. The summary list above stays for screen readers.
+    const place = (rows: HTMLElement[], prefix: string) => rows.forEach((r, n) => {
+      const lead = prefix + (n + 1) + ': '
+      const slot = r.querySelector('[data-f="err"]')
+      if (slot) slot.textContent = errs.filter(e => e.startsWith(lead)).map(e => e.slice(lead.length)).join(' ')
+    })
+    place(all('[data-line]'), 'Order line ')
+    place(all('[data-promise]'), 'Payment promise ')
+    place(all('[data-followup]'), 'Follow-up ')
+    q('#pf-shop-err').textContent = errs.filter(e => e.startsWith('Select the customer') || e.startsWith('The selected store')).join(' ')
     const btn = q<HTMLButtonElement>('#pf-confirm')
     btn.disabled = busy || errs.length > 0
     btn.innerHTML = i('check') + (busy ? 'Saving…' : 'Confirm &amp; Update')
+    q('#pf-bar-total').textContent = inrPaise(t.orderPaise) + (p.lines.length ? '' : ' · no order')
+    const status = q('#pf-bar-status')
+    status.textContent = busy ? 'Saving. Please wait.' : errs.length ? errs.length + ' issue' + (errs.length === 1 ? '' : 's') + ' to fix before confirming' : 'Ready to confirm'
+    status.className = 'pf-bar-status ' + (busy ? '' : errs.length ? 'bad' : 'ok')
   }
 
   async function confirm() {
@@ -333,6 +402,24 @@ export function bindReview(dialog: HTMLDialogElement, res: DraftResult, db: Snap
           previousQuantity: null, previousEvidence: null, evidence: null }, db, true))
         recalc()
         break
+      case 'locDevice':
+        if (!navigator.geolocation) { locMode = 'none'; note('Location is not available in this browser. You can confirm the visit without it.'); break }
+        note('Waiting for your browser\u2019s location permission…')
+        navigator.geolocation.getCurrentPosition(pos => {
+          device = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, capturedAt: pos.timestamp || Date.now(), source: 'device' }
+          locMode = 'device'
+          note('Device location captured (±' + Math.round(pos.coords.accuracy) + ' m). The server compares it with the outlet when you confirm. It must be under 5 minutes old and within 100 m accuracy, otherwise it is recorded as Unknown.')
+        }, () => {
+          device = null; locMode = 'none'
+          note('Location permission was denied or the location is unavailable. You can still confirm the visit. It will be recorded as Unknown.')
+        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 })
+        break
+      case 'locSample':
+        if (!q<HTMLSelectElement>('#pf-shop').value) { note('Select the customer first.'); break }
+        locMode = 'sample'
+        note('Sample coordinates (fictional, not device GPS) will be saved and labelled as sample data.')
+        break
+      case 'locClear': locMode = 'none'; device = null; note('No location will be saved. The visit can still be confirmed.'); break
       case 'confirm': await confirm(); break
       case 'copy': {
         const box = dialog.querySelector<HTMLTextAreaElement>('#pf-wa')

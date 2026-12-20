@@ -1,6 +1,10 @@
-import { DAY, dayStart, istDate, sum, type Snapshot, type Visit } from './model'
+import { DAY, committedRupees, dayStart, istDate, sum, type Snapshot, type Visit } from './model'
 import { icon as i } from './icons'
 import { captureBar, openNote } from './voice'
+import { managerMetrics } from './insight'
+import { inrPaise } from './review'
+import { briefHtml, coverageDetailHtml, coverageHtml, ensureOpsStyle, focusBox, loadEvidence, marketHtml, promisesHtml,
+  queueHtml, queueRules, receiptFormHtml, visitBodyHtml } from './ops-ui'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const app = $('#app')
@@ -16,6 +20,8 @@ let customerFilter = {q:'',rep:'',balance:''}
 let period = 1
 let toastTimer: number
 let refreshPending = false
+let offline = false
+let lastOk = 0
 const safe = (s: string) => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
 const money = (n: number) => '₹' + n.toLocaleString('en-IN')
 const date = (ms: number, opts: Intl.DateTimeFormatOptions={day:'numeric',month:'short'}) =>
@@ -27,7 +33,8 @@ const rep = (id=repId) => db.reps.find(r=>r.id===id)!
 const product = (id:string) => db.products.find(p=>p.id===id)!
 const own = () => db.stores.filter(s=>s.rep===repId)
 const historyOf = (id:string) => db.visits.filter(v=>v.shop===id)
-const promised = (id:string) => sum(historyOf(id),v=>v.promised)
+// Unpaid promised rupees. A demo receipt shrinks this and the outstanding balance together.
+const promised = (id:string) => committedRupees(db,id)
 const initials = (name:string) => name.split(' ').map(s=>s[0]).slice(0,2).join('')
 const tone = (id:string) => ['sky','violet','mint','amber','rose'][(Number(id.slice(-2))+2)%5]
 const badge = (name:string,color='sky') => `<span class="badge ${color}">${i(name,20)}</span>`
@@ -58,11 +65,22 @@ async function request(path='',body?:unknown):Promise<Snapshot> {
   return result
 }
 
+async function post(path:string,body:unknown) {
+  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const data=await res.json().catch(()=>null)
+  if(!res.ok) throw new Error(data?.error || 'Request failed.')
+  return data
+}
+
+const offlineBanner = () => offline
+  ? `<div class="pf-offline" role="alert">Cannot reach the PhaseField server. Showing data from ${lastOk?clock(lastOk):'earlier'}. Retrying every 2 seconds.</div>` : ''
+
 function header() {
-  return `<header><div class="wrap topbar">
-    <a href="/rep" class="brand"><img src="/mark.svg" alt="" width="36" height="36">PhaseField</a>
+  return offlineBanner()+`<header><div class="wrap topbar">
+    <a href="/rep" class="brand" aria-label="PhaseField home"><img src="/mark.svg" alt="" width="32" height="32"><span class="pf-word">Phase<em>Field</em></span></a>
     <nav>${pages.map(([path,name,icon])=>`<a href="/${path}" ${page===path?'aria-current="page"':''}>${i(icon)}${name}</a>`).join('')}</nav>
     <div class="account">
+      <span class="pf-live ${offline?'off':''}" role="status"><i></i>${offline?'Offline':'Live'}</span>
       <button class="demo" data-do="demo"><span class="dot"></span>Demo<span class="wide"> data</span>${i('down',14)}</button>
       <span class="rule"></span>
       <button class="user" data-do="rep" aria-label="Switch field representative">${avatar(repId)}<strong>${rep().name}</strong>${i('down',15)}</button>
@@ -77,9 +95,21 @@ function title(name:string,buttons:string) {
     <div class="actions">${buttons}</div></div>`
 }
 
+// Re-render the page behind any dialog without losing scroll position or the focused field.
+function renderKeep() {
+  const y=window.scrollY ?? 0
+  const active=document.activeElement as HTMLInputElement|null
+  const id=active?.id, from=active?.selectionStart, to=active?.selectionEnd
+  render()
+  window.scrollTo?.(0,y)
+  const el=id ? document.getElementById?.(id) as HTMLInputElement|null : null
+  if(el){ el.focus(); try{ if(from!=null) el.setSelectionRange(from,to ?? from) }catch{} }
+}
+
 function render() {
+  ensureOpsStyle()
   if(!db.reps.some(r=>r.id===repId)) repId=db.reps[0].id
-  app.innerHTML=header()+`<main class="wrap">${page==='rep'?fieldDesk():page==='manager'?manager():customers()}
+  app.innerHTML='<a class="skip" href="#main">Skip to main content</a>'+header()+`<main class="wrap" id="main" tabindex="-1">${page==='rep'?fieldDesk():page==='manager'?manager():customers()}
     <footer><span>${i('db',14)} Local demo · Fictional records · IST</span><button data-do="demo">Demo settings ${i('right',14)}</button></footer></main>`
 }
 
@@ -129,14 +159,17 @@ function fieldDesk() {
   </div>`
 }
 
+// One summary per confirmed visit: customer and locality, time, order, promise (never money received), alerts.
 function activity(visits:Visit[]) {
-  return visits.flatMap(v=>{
-    const event=(icon:string,color:string,label:string)=>`<button class="event" data-do="visit" data-id="${v.id}">
-      ${badge(icon,color)}<span class="flex"><strong>${label}</strong><sub>${store(v.shop).name}</sub></span><time>${shortTime(v)}</time></button>`
-    const events=[v.total?event('cart','sky','Order booked · '+money(v.total)):event('pin','mint','Visit logged')]
-    if(v.promised) events.push(event('wallet','violet','Promise · '+money(v.promised)))
-    if(v.alert) events.push(event('flag','amber',v.alert.startsWith('Stock-out')?'Stock-out reported':'Market alert'))
-    return events
+  return visits.map(v=>{
+    const s=store(v.shop)
+    const pills=[v.total?`<span class="pf-pill sky">Order ${money(v.total)}</span>`:'<span class="pf-pill">No order</span>']
+    if(v.promised) pills.push(`<span class="pf-pill violet">Promise ${money(v.promised)} · not received</span>`)
+    if(v.alert) pills.push(`<span class="pf-pill amber">${v.alert.startsWith('Stock-out')?'Stock-out reported':'Market alert'}</span>`)
+    return `<button class="event pf-visit" data-do="visit" data-id="${v.id}">
+      ${badge(v.total?'cart':'pin',v.total?'sky':'mint')}<span class="flex"><strong>${safe(s.name)} · ${safe(s.area)}</strong>
+      <span class="pf-pills">${pills.join('')}</span></span>
+      <span class="pf-when"><time>${shortTime(v)}</time><span class="tag mint">Confirmed</span></span></button>`
   })
 }
 
@@ -158,16 +191,14 @@ function customerRows() {
     ${list.map(s=>`<button data-do="profile" data-id="${s.id}" class="dirgrid">
       <span class="pair">${badge('store',tone(s.id))}<span><strong>${s.name}</strong><sub>${s.area} · ${s.id}</sub></span></span>
       <span>${rep(s.rep).name}</span><span>${historyOf(s.id).length?shortTime(historyOf(s.id)[0]):'—'}</span>
-      <strong>${money(s.due)}</strong>${i('right',16)}</button>`).join('')||blank('No matching outlets. Try another area or rep.')}`
+      <strong>${money(s.due)}${promised(s.id)?`<sub>${money(promised(s.id))} promised · not received</sub>`:''}</strong>${i('right',16)}</button>`).join('')||blank('No matching outlets. Try another area or rep.')}`
 }
 
 function manager() {
   const start=dayStart(db.today)
-  const visits=db.visits.filter(v=>v.at>=start-(period-1)*DAY)
-  const orders=visits.filter(v=>v.total>0)
-  const overdue=db.visits.filter(v=>v.promised && v.deadline<db.today)
-  const signals=db.visits.filter(v=>v.alert)
-  const flags=[...new Set([...signals.slice(0,1),...overdue,...signals])]
+  // Every figure is derived from the same SQLite snapshot as the rep screens. Drafts are never part of it.
+  const m=managerMetrics(db,period)
+  const visits=m.visits, cov=m.coverage
   const stat=(icon:string,color:string,name:string,number:string,detail:string) =>
     `<div class="card stat"><div>${badge(icon,color)}${name}</div><b>${number}</b><sub>${detail}</sub></div>`
   const trend=Array.from({length:7},(_,idx)=>{
@@ -178,10 +209,14 @@ function manager() {
   const max=Math.max(...trend.map(day=>day.amt),1)
   return title('Manager overview',segment('period',['Today','7 days','30 days'],period===1?'Today':period+' days'))+
   `<div class="stats">
-    ${stat('cart','sky','Orders booked',money(sum(orders,v=>v.total)),orders.length+' orders')}
-    ${stat('pin','mint','Visits logged',String(visits.length),new Set(visits.map(v=>v.shop)).size+' distinct outlets')}
-    ${stat('wallet','violet','Promises made',money(sum(visits,v=>v.promised)),visits.filter(v=>v.promised).length+' commitments')}
-    ${stat('flag','amber','Market alerts',String(visits.filter(v=>v.alert).length),'Reported by field reps')}
+    ${stat('cart','sky','Orders booked',money(m.booked),m.orders.length+' orders · declined items excluded')}
+    ${stat('pin','mint','Confirmed visits',String(visits.length),m.outlets+' distinct outlets')}
+    ${stat('wallet','violet','Outstanding promises',inrPaise(m.openPaise),m.openPromises.length+' open · promised, not received')}
+    ${stat('clock','rose','Overdue promises',inrPaise(m.overduePaise),m.overdue.length+' past their due date')}
+    ${stat('cal','sky','Upcoming follow-ups',String(m.followUps.length),'Due in the next 7 days')}
+    ${stat('flag','amber','Market alerts',String(m.alerts.length),'Internal · reported by reps')}
+    ${stat('wallet','mint','Demo receipts',inrPaise(m.receiptPaise),m.receiptCount+' simulated · not verified payments')}
+    ${stat('pin','sky','Location coverage',cov.total?Math.round(100*cov.near/cov.total)+'% near':'—',cov.near+' near · '+cov.outside+' outside · '+cov.unknown+' unknown · '+cov.sample+' sample')}
   </div>
   <div class="grid manager">
     <section class="card trend"><div class="section-head"><h2>Order trend</h2><span class="hint">Last 7 days</span></div>
@@ -189,8 +224,10 @@ function manager() {
       <span class="bar-area"><span class="bar" style="height:${100*day.amt/max}%"><b>${money(day.amt)}</b></span></span>
       <span>${date(day.ms,{weekday:'short'})}</span></button>`).join('')}</div>
     </section>
-    <section class="card"><div class="section-head padded"><h2>Needs attention</h2><button class="link" data-do="alerts">View all ${i('arrow',15)}</button></div>
-      <div class="flaglist">${flags.slice(0,3).map(flagRow).join('')||blank('No alerts.')}</div></section>
+    <section class="card"><div class="section-head padded"><h2>Action queue</h2><button class="link" data-do="alerts">View all ${i('arrow',15)}</button></div>
+      ${queueHtml(db,5)}${queueRules()}</section>
+    <section class="card"><div class="section-head padded"><h2>Market intelligence · internal</h2></div>${marketHtml(db,6)}</section>
+    <section class="card"><div class="section-head padded"><h2>Location coverage</h2><span class="hint">${period===1?'Today':'Last '+period+' days'}</span></div>${coverageHtml(db,period)}</section>
     <section class="card team"><div class="section-head padded"><h2>Team performance</h2><span class="hint">${period===1?'Today':'Last '+period+' days'}</span></div>
       <div class="teamrow tablehead"><span>Representative</span><span>Visits</span><span>Orders</span><span>Booked</span><span>Promised</span><span></span></div>
       ${db.reps.map(r=>{
@@ -200,13 +237,6 @@ function manager() {
         <span>${money(sum(rows,v=>v.promised))}</span>${i('right',16)}</button>`
       }).join('')}
     </section></div>`
-}
-
-function flagRow(v:Visit) {
-  const late=v.promised && v.deadline<db.today
-  const info=[late?money(v.promised)+' overdue · '+date(dayStart(v.deadline)):'',safe(v.alert)].filter(Boolean).join(' · ')
-  return `<button class="row" data-do="visit" data-id="${v.id}">${badge(late?'clock':'flag',late?'rose':'amber')}
-    <span class="flex"><strong>${store(v.shop).name}</strong><sub>${info}</sub></span>${i('right',16)}</button>`
 }
 
 function modal(title:string,content:string) {
@@ -221,27 +251,42 @@ function visitRows(visits:Visit[]) {
     ${badge(v.total?'cart':'pin',v.total?'sky':'mint')}<span class="flex"><strong>${store(v.shop).name}</strong>
     <sub>${date(v.at)} · ${clock(v.at)} · ${rep(v.rep).name}</sub></span><strong>${v.total?money(v.total):'Visit'}</strong>${i('right',16)}</button>`).join('')||blank('No visits recorded.')
 }
-function profile(id:string) {
+// Newest first. Orders, promises, simulated receipts, follow-ups and internal observations are labelled separately.
+function timelineRows(visits:Visit[]) {
+  return visits.map(v=>{
+    const ps=db.promises.filter(p=>p.visit===v.id)
+    const receipts=ps.flatMap(p=>p.receipts)
+    const alerts=db.alerts.filter(a=>a.visit===v.id)
+    const follow=db.followUps.filter(f=>f.visit===v.id)
+    const pills=[v.total?`<span class="pf-pill sky">Order ${money(v.total)}</span>`:'<span class="pf-pill">No order</span>']
+    for(const p of ps) pills.push(`<span class="pf-pill violet">Promise ${inrPaise(p.amountPaise)} · ${safe(p.status)}</span>`)
+    for(const r of receipts) pills.push(`<span class="pf-pill mint">Simulated receipt ${inrPaise(r.amountPaise)}</span>`)
+    if(follow.length) pills.push(`<span class="pf-pill">${follow.length} follow-up${follow.length===1?'':'s'}</span>`)
+    for(const a of alerts) pills.push(`<span class="pf-pill amber">${a.kind==='stock-out'?'Stock-out':'Competitor'} · internal</span>`)
+    if(db.ai.includes(v.id)) pills.push('<span class="pf-pill">Evidence and corrections</span>')
+    return `<button class="row pf-tl" data-do="visit" data-id="${v.id}">${badge(v.total?'cart':'pin',v.total?'sky':'mint')}
+      <span class="flex"><strong>${date(v.at)} · ${clock(v.at)} · ${safe(rep(v.rep).name)}</strong><span class="pf-pills">${pills.join('')}</span></span>${i('right',16)}</button>`
+  }).join('')||blank('No visits recorded.')
+}
+// Customers are always resolved by their unique SQLite id (SHOP_03 and SHOP_05 are both Gupta General Store).
+function profile(id:string,focus='') {
   const s=store(id), visits=historyOf(id)
-  modal(s.name,`<div class="kicker">${i('pin',16)} ${s.area}, Jaipur · ${s.id}</div>
+  modal(s.name,`<div class="kicker">${i('pin',16)} ${safe(s.area)}, Jaipur · ${s.id}</div>
     <div class="info"><div><sub>Outstanding</sub><b>${money(s.due)}</b></div>
-      <div><sub>Promised</sub><b>${money(promised(id))}</b></div>
+      <div><sub>Promised, unpaid</sub><b>${money(promised(id))}</b></div>
       <div><sub>Uncommitted</sub><b>${money(s.due-promised(id))}</b></div></div>
     <p>${s.contact} · ${s.phone} · Sending disabled</p>
-    <div class="callout"><strong>Next action</strong><p>${safe(visits[0]?.next||'Review shelf stock and pending orders.')}</p></div>
-    <div class="section-head"><h3>Visit history</h3>${actionBtn(id)}</div>${visitRows(visits)}`)
+    ${briefHtml(db,id)}${focus?focusBox(db,focus):''}
+    <h3>Payment promises</h3>${promisesHtml(db,id)}
+    <div class="section-head"><h3>Visit timeline</h3>${actionBtn(id)}</div><p class="pf-tlnote">Newest first. Select a visit to see its order, evidence and corrections.</p>${timelineRows(visits)}`)
+  if(focus) loadEvidence(dialog,db,focus)
 }
 
 function visitDetails(v:Visit) {
   modal('Visit details',`<button class="row" data-do="profile" data-id="${v.shop}">${badge('store',tone(v.shop))}
-    <span class="flex"><strong>${store(v.shop).name}</strong><sub>${store(v.shop).area} · ${v.shop}</sub></span>${i('right')}</button>
-    <p>${rep(v.rep).name} · ${date(v.at)} at ${clock(v.at)} IST</p>
-    <h3>Discussion</h3><p>${safe(v.notes||'No notes recorded.')}</p>
-    <h3>Order</h3>${v.lines.map(l=>`<div class="row"><div class="flex">${product(l.sku).name} · ${product(l.sku).pack}<sub>${l.qty} × ${money(l.price)} per carton</sub></div>${money(l.qty*l.price)}</div>`).join('')}
-    <div class="section-head"><strong>${v.total?'Booked value':'No order placed'}</strong><b>${money(v.total)}</b></div>
-    ${v.promised?`<div class="callout"><strong>${money(v.promised)} promised by ${date(dayStart(v.deadline),{day:'numeric',month:'short',year:'numeric'})}</strong><p>Outstanding balance remains ${money(store(v.shop).due)}.</p></div>`:''}
-    ${v.next?`<h3>Next action</h3><p>${safe(v.next)}</p>`:''}
-    ${v.alert?`<h3>Internal market alert</h3><p>${safe(v.alert)}</p>`:''}`)
+    <span class="flex"><strong>${safe(store(v.shop).name)}</strong><sub>${safe(store(v.shop).area)} · ${v.shop} · Open customer record</sub></span>${i('right')}</button>
+    ${visitBodyHtml(db,v)}`)
+  loadEvidence(dialog,db,v.id)
 }
 
 function productRows(q='') {
@@ -271,6 +316,35 @@ function logVisit(shopId:string) {
 }
 
 const val=(id:string)=>$<HTMLInputElement>(id).value
+
+// Live explanation of what the typed amount would do. The server still re-validates everything.
+function receiptPreview() {
+  const form=document.querySelector<HTMLFormElement>('#receiptForm'), out=document.querySelector('#rPreview')
+  if(!form||!out) return
+  const a=Number(val('#rAmount')), left=Number(form.dataset.remaining), due=Number(form.dataset.due)
+  out.textContent=(!Number.isInteger(a)||a<1||a*100>left||a>due)
+    ? 'Enter a whole-rupee amount within the remaining promise.'
+    : (a*100===left?'Full receipt: the promise will be marked fulfilled.':'Partial receipt: the promise stays open.')+' Remaining promise '+inrPaise(left-a*100)+' · outstanding balance '+money(due-a)+'.'
+}
+// Demo-only. The receipt id is generated when the form opens, so a retry can never be counted twice.
+async function saveReceipt(btn:HTMLButtonElement) {
+  const form=$<HTMLFormElement>('#receiptForm'), err=$('#rError')
+  const amount=Number(val('#rAmount'))
+  if(!Number.isInteger(amount)||amount<1){err.textContent='Enter a whole-rupee amount of ₹1 or more.';return}
+  if(!$<HTMLInputElement>('#rConfirm').checked){err.textContent='Tick the confirmation box to record this simulated receipt.';return}
+  btn.disabled=true
+  err.textContent=''
+  try {
+    const res=await post('/api/receipts',{receiptId:form.dataset.rid,promise:form.dataset.promise,amount,confirm:'RECORD_DEMO_RECEIPT',revision:db.revision})
+    db=res.snapshot
+    render()
+    profile(res.result.shopId,db.promises.find(p=>p.id===res.result.promiseId)?.visit||'')
+    notify((res.result.replayed?'Receipt was already recorded · ':'Demo receipt recorded · ')+store(res.result.shopId).name)
+  }catch(e) {
+    btn.disabled=false
+    if(form.isConnected) err.textContent=(e as Error).message
+  }
+}
 function orderLines() {
   return Array.from(document.querySelectorAll('.order-line'),row=>({
     sku:row.querySelector('select')!.value,qty:Number(row.querySelector('input')!.value)
@@ -323,6 +397,7 @@ dialog.addEventListener('submit',async e=>{
 document.addEventListener('input',e=>{
   const el=e.target as HTMLInputElement
   if(el.closest('#visitForm')) refreshForm()
+  if(el.id==='rAmount')receiptPreview()
   if(el.id==='catalogSearch')$('#productResults').innerHTML=productRows(el.value)
   if(['shopSearch','repFilter','balance'].includes(el.id)){
     customerFilter={q:val('#shopSearch'),rep:val('#repFilter'),balance:val('#balance')}
@@ -356,9 +431,12 @@ document.addEventListener('click',async e=>{
     case 'visit': visitDetails(db.visits.find(v=>v.id===id)!);break
     case 'history': modal(rep(id).name+' · All visits',visitRows(db.visits.filter(v=>v.rep===id)));break
     case 'day': modal(date(+id,{weekday:'long',day:'numeric',month:'short'}),visitRows(db.visits.filter(v=>istDate(v.at)===istDate(+id))));break
-    case 'alerts': modal('Needs attention','<h3>Overdue promises · all dates</h3>'+
-      (db.visits.filter(v=>v.promised&&v.deadline<db.today).map(flagRow).join('')||blank('No overdue promises.'))+
-      '<h3>Market alerts · all dates</h3>'+(db.visits.filter(v=>v.alert).map(flagRow).join('')||blank('No alerts.')));break
+    case 'alerts': modal('Action queue · all customers',queueHtml(db,100)+queueRules()+'<h3>Market intelligence · internal</h3>'+marketHtml(db,50));break
+    case 'focus': profile(id,btn.dataset.visit||'');break
+    case 'coverage': modal('Location classifications',coverageDetailHtml(db,period));break
+    case 'receipt': modal('Record demo receipt',receiptFormHtml(db,id,crypto.randomUUID()));receiptPreview();break
+    case 'rfull': {const box=$<HTMLInputElement>('#rAmount');box.value=box.max;receiptPreview();break}
+    case 'receiptSave': await saveReceipt(btn);break
     case 'demo': modal('Demo settings',`<p>This local workspace uses fictional Jaipur stores, contacts, visit history and prices. No messages are sent.</p>
       <div class="info"><div><sub>Stores</sub><b>${db.stores.length}</b></div><div><sub>Products</sub><b>${db.products.length}</b></div><div><sub>Reps</sub><b>${db.reps.length}</b></div><div><sub>Visits</sub><b>${db.visits.length}</b></div></div>
       <p>Resetting removes all added demo visits and restores the original records relative to today.</p>
@@ -381,23 +459,32 @@ document.addEventListener('click',async e=>{
   }
 })
 
+// Polls every 2 s. One request at a time, no render unless the data really changed, and nothing is touched
+// while a dialog (and therefore possibly an unsaved form) is open, except a demo reset made elsewhere.
 async function refresh() {
-  if(dialog.open || refreshPending || document.hidden)return
+  if(refreshPending || document.hidden)return
   refreshPending=true
   const previous=db
   try {
     const fresh=await request()
-    if(dialog.open || db!==previous)return
-    if(!db || db.revision!==fresh.revision || db.today!==fresh.today || db.visits.length!==fresh.visits.length){
-      db=fresh;render()
-    }
+    lastOk=Date.now()
+    const wasOffline=offline
+    offline=false
     document.body.classList.remove('disconnected')
+    if(db!==previous)return
+    if(!db){db=fresh;render();return}
+    if(dialog.open){
+      if(db.revision!==fresh.revision){dialog.close();db=fresh;renderKeep();notify('Demo data was reset. Reopen your work.')}
+      else if(wasOffline)renderKeep()
+      return
+    }
+    if(wasOffline || JSON.stringify(fresh)!==JSON.stringify(db)){db=fresh;renderKeep()}
   }catch {
     if(!db) app.innerHTML='<div class="splash">Cannot open the local demo. <button class="link" data-do="retry">Retry</button></div>'
-    else document.body.classList.add('disconnected')
+    else if(!offline){offline=true;document.body.classList.add('disconnected');if(!dialog.open)renderKeep()}
   }finally {refreshPending=false}
 }
 refresh()
-window.setInterval(refresh,3000)
+window.setInterval(refresh,2000)
 document.addEventListener('visibilitychange',refresh)
 dialog.addEventListener('close',refresh)
