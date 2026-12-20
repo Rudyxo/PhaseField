@@ -43,11 +43,12 @@ export function classifyLocation(raw: RawLocation | null, outlet: { lat: unknown
   if (raw.capturedAt > now + MAX_FUTURE_MS) return unknown('The location timestamp is in the future, so it was not used.')
   if (now - raw.capturedAt > MAX_AGE_MS) return unknown(subject + ' ' + verb + ' captured more than 5 minutes before confirmation, so it is stale.')
   if (raw.accuracy > MAX_ACCURACY_M) return unknown(subject + ' ' + verb + ' too imprecise (±' + Math.round(raw.accuracy) + ' m; the limit is ' + MAX_ACCURACY_M + ' m).')
-  const distance = Math.round(haversine(raw.lat, raw.lng, outlet.lat, outlet.lng))
-  if (distance + raw.accuracy <= RADIUS_M)
+  const exact = haversine(raw.lat, raw.lng, outlet.lat, outlet.lng)
+  const distance = Math.round(exact)
+  if (exact + raw.accuracy <= RADIUS_M)
     return { status: 'near', distanceM: distance, source: raw.source,
       reason: subject + ' ' + verb + ' near the registered outlet (about ' + distance + ' m away, ±' + Math.round(raw.accuracy) + ' m, radius ' + RADIUS_M + ' m).' }
-  if (distance - raw.accuracy > RADIUS_M)
+  if (exact - raw.accuracy > RADIUS_M)
     return { status: 'outside', distanceM: distance, source: raw.source,
       reason: subject + ' ' + verb + ' outside the ' + RADIUS_M + ' m radius of the registered outlet (about ' + distance + ' m away, ±' + Math.round(raw.accuracy) + ' m).' }
   return unknown(subject + ' ' + verb + ' too close to the ' + RADIUS_M + ' m boundary to classify for its accuracy (about ' + distance + ' m, ±' + Math.round(raw.accuracy) + ' m).', raw.source, distance)

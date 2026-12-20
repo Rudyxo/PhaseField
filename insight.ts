@@ -28,6 +28,14 @@ export const RULES = [
   'Stock-out (14 days): 45', 'Competitor offer (14 days): 40', 'Open AI questions (14 days): 30', 'No visit for 7+ days with dues: 25'
 ]
 
+// Resolve only a payment-only reminder for one unambiguous commitment.
+// Keep the original follow-up in the visit history, including after settlement.
+export function paymentSettled(db: Snapshot, f: FollowUpView): boolean {
+  if (!f.dueDate || !/^(?:follow[ -]?up (?:on )?(?:the )?payment|payment follow[ -]?up|payment reminder|collect payment)(?: (?:on )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?[.!]?$/i.test(f.detail.trim())) return false
+  const linked = db.promises.filter(p => p.visit === f.visit && p.shop === f.shop && p.dueDate === f.dueDate)
+  return linked.length === 1 && linked[0].remainingPaise === 0
+}
+
 export function shopIssues(db: Snapshot, shop: Store): Issue[] {
   const today = db.today
   const in2 = addDays(today, 2), in3 = addDays(today, 3), in7 = addDays(today, 7)
@@ -51,7 +59,7 @@ export function shopIssues(db: Snapshot, shop: Store): Issue[] {
     })
   }
   for (const f of db.followUps) {
-    if (f.shop !== shop.id || !f.dueDate || f.dueDate > in3) continue
+    if (f.shop !== shop.id || !f.dueDate || f.dueDate > in3 || paymentSettled(db, f)) continue
     out.push({
       kind: f.dueDate < today ? 'overdue-followup' : 'upcoming-followup',
       label: f.dueDate < today ? 'Overdue follow-up' : 'Follow-up due soon', weight: f.dueDate < today ? 80 : 55,
@@ -127,7 +135,7 @@ export function preVisitBrief(db: Snapshot, shopId: string): Brief | null {
     promises: db.promises.filter(p => p.shop === shopId && p.remainingPaise > 0).sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     orders: visits.filter(v => v.total > 0).slice(0, 3).map(v => ({ visit: v.id, at: v.at, total: v.total,
       summary: v.lines.map(l => name(l.sku) + ' ×' + l.qty).join(', ') })),
-    followUps: db.followUps.filter(f => f.shop === shopId && recent.has(f.visit))
+    followUps: db.followUps.filter(f => f.shop === shopId && recent.has(f.visit) && !paymentSettled(db, f))
       .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999')).slice(0, 4),
     stockOuts: mine('stock-out'), competitors: mine('competitor'),
     next: issues[0]?.next ?? 'Review shelf stock, confirm pending orders and ask about payment timing.'
@@ -159,11 +167,11 @@ export function managerMetrics(db: Snapshot, period: number) {
   const week = addDays(db.today, 7)
   const receipts = db.promises.flatMap(p => p.receipts).filter(r => r.at >= start)
   return {
-    visits, orders: visits.filter(v => v.total > 0), booked: sum(visits, v => v.total),
+    visits, orders: visits.filter(v => v.total > 0), booked: sum(visits, v => Math.round(v.total*100))/100,
     outlets: new Set(visits.map(v => v.shop)).size,
     openPromises: open, openPaise: sum(open, p => p.remainingPaise),
     overdue, overduePaise: sum(overdue, p => p.remainingPaise),
-    followUps: db.followUps.filter(f => f.dueDate && f.dueDate >= db.today && f.dueDate <= week),
+    followUps: db.followUps.filter(f => f.dueDate && f.dueDate >= db.today && f.dueDate <= week && !paymentSettled(db, f)),
     alerts: db.alerts.filter(a => ids.has(a.visit)),
     receiptPaise: sum(receipts, r => r.amountPaise), receiptCount: receipts.length,
     coverage: locationCoverage(db, visits)
@@ -183,14 +191,19 @@ export function corrections(db: Snapshot, original: Any, final: Any): string[] {
       : 'Customer chosen by the representative: ' + (s ? s.name + ', ' + s.area : final.shop) + '.')
   }
   const finalLines: Any[] = final.lines ?? []
-  for (const ord of (o.orders ?? []) as Any[]) {
-    const line = finalLines.find(l => l.sku === ord.skuId)
+  for (const [index,ord] of ((o.orders ?? []) as Any[]).entries()) {
+    const request=final.requests?.find((r:Any)=>r.source===index)
+    if(request) {
+      out.push('“'+ord.name+'” recorded as '+(request.kind==='competitor'?'a competitor observation':'an unbooked request')+' · '+request.name+'.')
+      continue
+    }
+    const line = finalLines.find(l => l.source===index || (l.source==null && l.sku === ord.skuId))
     if (ord.skuId && !line) out.push('Order line removed by the representative: ' + prod(ord.skuId) + '.')
     else if (line && ord.quantity !== null && line.qty !== ord.quantity) out.push('Quantity edited for ' + prod(line.sku) + ': AI ' + ord.quantity + ' → final ' + line.qty + '.')
-    else if (!ord.skuId) out.push('Product chosen by the representative for “' + ord.name + '”: ' + (finalLines.length ? 'see order lines.' : 'line removed.'))
+    else if (!ord.skuId) out.push('Reviewed “' + ord.name + '” · ' + (line ? prod(line.sku) : 'line removed.'))
   }
   const known = new Set(((o.orders ?? []) as Any[]).map(x => x.skuId))
-  for (const l of finalLines) if (!known.has(l.sku)) out.push('Order line added manually: ' + prod(l.sku) + ' × ' + l.qty + '.')
+  for (const l of finalLines) if (l.source==null && !known.has(l.sku)) out.push('Order line added manually: ' + prod(l.sku) + ' × ' + l.qty + '.')
   const ai = ((o.commitments ?? []) as Any[]).filter(c => c.amount !== null)
   const fin: Any[] = final.promises ?? []
   ai.forEach((c, i) => {
@@ -211,7 +224,12 @@ export function evidenceItems(original: Any, final: Any): { label: string; text:
   const add = (label: string, text: unknown) => { if (typeof text === 'string' && text.trim()) items.push({ label, text }) }
   const o = original ?? {}
   add('Customer', o.customer?.evidence)
-  for (const x of (o.orders ?? []) as Any[]) { add('Earlier quantity ' + (x.previousQuantity ?? ''), x.previousEvidence); add('Final order · ' + x.name, x.evidence) }
+  for (const [index,x] of ((o.orders ?? []) as Any[]).entries()) {
+    add('Earlier quantity ' + (x.previousQuantity ?? ''), x.previousEvidence)
+    const excluded=final.requests?.some((r:Any)=>r.source===index) || final.removed?.includes(index)
+    add((excluded?'Not booked · ':'Final order · ') + x.name, x.evidence)
+  }
+  if (final.outlet) add('Unverified balance',o.balanceEvidence)
   for (const x of (final.declined ?? []) as Any[]) add('Declined · ' + x.name, x.evidence)
   for (const x of (final.promises ?? []) as Any[]) add('Payment promise', x.evidence)
   for (const x of (final.followUps ?? []) as Any[]) add('Follow-up', x.evidence)

@@ -10,6 +10,16 @@
 body{background:var(--bg);font-variant-numeric:tabular-nums}
 h1{font-size:26px}
 .card{border-radius:14px}
+.pf-master{overflow-wrap:anywhere;max-height:480px;overflow-y:auto}
+.pf-master>sub,.pf-master>p,.pf-master article{padding:0 20px 15px}
+.pf-master article{border-top:1px solid var(--border);padding-top:14px}
+.pf-master .actions{margin-top:10px;flex-wrap:wrap;gap:12px}
+.pf-demand,.pf-status,#masterForm,.hero h2,.dialog-head h2{overflow-wrap:anywhere}
+.pf-demand q{display:block;margin:8px 0;padding:7px 10px;border-left:3px solid var(--primary);background:#f5f8ff}
+.pf-status{color:var(--primary);font-weight:600}
+#masterForm fieldset{border:0;min-width:0;margin:0;padding:0}
+#masterForm select,#masterForm input{width:100%;min-width:0}
+#masterError{color:#b42318}
 .primary{background:var(--primary)}.primary:hover{background:var(--primary-dark)}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #2454e6;outline-offset:2px;box-shadow:0 0 0 5px #fff}
 .skip{position:absolute;left:-999px;top:0;background:#fff;padding:10px 14px;z-index:50}
@@ -77,11 +87,12 @@ nav a{min-height:40px}
 .stat>div{font-size:12.5px}
 .stat b{font-size:22px;margin-top:8px}
 .stat sub{font-size:12px;margin-top:2px}
-.manager>:nth-child(2){order:1}
-.manager>:nth-child(3){order:2}
-.manager>:nth-child(1){order:3}
-.manager>:nth-child(4){order:4}
-.manager>:nth-child(5){order:5}
+.manager>:nth-child(4){order:1}
+.manager>:nth-child(5){order:2}
+.manager .pf-master{order:3}
+.manager .trend{order:4}
+.manager>:nth-child(6){order:5}
+.manager .team{order:6}
 .manager .trend{padding:20px}
 .bar-area{height:120px}
 .pf-q{border-top:1px solid #eef0f4}

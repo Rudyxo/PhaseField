@@ -3,7 +3,7 @@
 import { icon as i } from './icons'
 import { dayStart, istDate, type LocationView, type PromiseView, type Snapshot, type Visit } from './model'
 import { inr, inrPaise, readableDate } from './review'
-import { actionQueue, corrections, evidenceItems, locationCoverage, locationFor, preVisitBrief, RULES } from './insight'
+import { actionQueue, corrections, evidenceItems, locationCoverage, locationFor, paymentSettled, preVisitBrief, RULES } from './insight'
 
 const esc = (s: unknown) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const when = (ms: number) => new Date(ms).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' IST'
@@ -92,7 +92,10 @@ export function marketHtml(db: Snapshot, limit = 8) {
 export function coverageHtml(db: Snapshot, period: number) {
   const start = dayStart(db.today) - (period - 1) * 86400000
   const c = locationCoverage(db, db.visits.filter(v => v.at >= start))
-  const pct = (n: number) => c.total ? Math.round(100 * n / c.total) + '%' : '0%'
+  if (!c.near && !c.outside) return `<div class="pf-pad"><strong>No location data${c.sample ? ' from devices' : ''}</strong>
+    <sub>${c.unknown} unknown · ${c.sample} sample · ${c.total} confirmed visits. A missing reading tells us nothing about attendance.</sub>
+    <button class="btn white" data-do="coverage">Inspect classifications</button></div>`
+  const pct = (n: number) => Math.round(100 * n / c.total) + '%'
   const cell = (label: string, n: number, note: string) => `<div><small>${label}</small><b>${n}</b><small>${pct(n)} of ${c.total} visits${note}</small></div>`
   return `<div class="pf-cov">${cell('Near outlet', c.near, '')}${cell('Outside radius', c.outside, '')}${cell('Unknown', c.unknown, '')}${cell('Sample data (demo)', c.sample, ' · not device GPS')}</div>
     <div class="pf-pad"><sub>Every confirmed visit counts, including those without location. Device location near an outlet does not prove a meeting took place.</sub>
@@ -131,8 +134,8 @@ function promiseCard(db: Snapshot, p: PromiseView) {
     <p>${shop ? 'Outstanding balance: ' + inr(shop.due) + '. A promise never reduces it.' : ''}</p>
     ${p.remainingPaise > 0 ? `<button class="btn white" data-do="receipt" data-id="${esc(p.id)}">Record demo receipt</button>` : ''}</div>`
 }
-export function promisesHtml(db: Snapshot, shopId: string) {
-  const list = db.promises.filter(p => p.shop === shopId).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+export function promisesHtml(db: Snapshot, shopId: string, excludeVisit = '') {
+  const list = db.promises.filter(p => p.shop === shopId && p.visit !== excludeVisit).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   return list.length ? list.map(p => promiseCard(db, p)).join('') : '<p>No payment promises.</p>'
 }
 
@@ -154,8 +157,11 @@ export function visitBodyHtml(db: Snapshot, v: Visit) {
     <p><span class="tag ${ai ? 'mint' : 'amber'}">${ai ? 'AI-assisted visit' : 'Historical or manual record'}</span> <strong>Outcome:</strong> ${esc(outcomeOf(v))}</p>
     <h3>Notes</h3><p>${esc(v.notes || 'No notes recorded.')}</p>
     <h3>Order</h3>${lines || '<p>No order placed.</p>'}${v.total ? `<div class="section-head"><strong>Booked value</strong><b>${inr(v.total)}</b></div>` : ''}
+    ${db.requests.filter(r=>r.visit===v.id).map(r=>`<div class="callout"><strong>${r.status==='competitor'?'Reported competitor':'Unbooked product request'} · ${esc(r.name)}</strong>
+      <sub>${esc([r.qty,r.unit,r.brand,r.status].filter(Boolean).join(' · '))} · Excluded from sales</sub>
+      ${r.notes?`<p>${esc(r.notes)}</p>`:''}${r.evidence?`<q>${esc(r.evidence)}</q>`:''}</div>`).join('')}
     <h3>Payment promises</h3>${promises.length ? promises.map(p => promiseCard(db, p)).join('') : '<p>No payment promise.</p>'}
-    <h3>Follow-ups</h3>${follow.length ? follow.map(f => `<p>${esc(f.detail)} · ${f.dueDate ? 'due ' + readableDate(f.dueDate) : 'no date set'}</p>`).join('') : '<p>None.</p>'}
+    <h3>Follow-ups</h3>${follow.length ? follow.map(f => `<p>${esc(f.detail)} · ${paymentSettled(db, f) ? 'Closed · promise fulfilled' : f.dueDate ? 'due ' + readableDate(f.dueDate) : 'no date set'}</p>`).join('') : '<p>None.</p>'}
     <h3>Internal alerts</h3>${alerts.length ? alerts.map(a => `<p><span class="tag ${a.kind === 'stock-out' ? 'amber' : 'rose'}">${a.kind}</span> ${esc(a.detail)}</p>`).join('') : '<p>None.</p>'}
     <h3>Visit location</h3><p>${locTag(loc)} ${esc(loc.reason)}</p><sub>Location near an outlet does not prove a meeting took place.</sub>
     <div class="pf-evidence" data-evidence="${esc(v.id)}"><sub>Loading source evidence…</sub></div></div>`

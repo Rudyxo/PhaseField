@@ -2,7 +2,7 @@ import type {Snapshot} from './model'
 import {dayStart,istDate} from './model'
 import {formats,MAX_AUDIO,MAX_TEXT,EXTRACTION_MS,type VisitDraft,type DraftResult} from './draft-model'
 import sample from './sample-visit.json'
-import {resolveDate,normUnit,CARTON} from './review'
+import {resolveDate,normUnit,CARTON,normalized} from './review'
 
 export class DraftError extends Error {
   constructor(public status:number, public code:string, message:string){super(message)}
@@ -19,7 +19,7 @@ const item={name:string,skuId:nullable,evidence:string}
 const signals=array(object({detail:string,evidence:string}))
 const actions=array(object({detail:string,evidence:string,dateText:nullable}))
 export const draftSchema=object({
-  transcript:string, discussion:string,
+  transcript:string, discussion:string, balanceEvidence:nullable,
   customer:{...object({name:string,outletId:nullable,evidence:string}),type:['object','null']},
   orders:array(object({...item,quantity:{type:['number','null']},unit:nullable,previousQuantity:{type:['number','null']},previousEvidence:nullable})),
   declined:array(object(item)),
@@ -45,15 +45,16 @@ function validateShape(value:unknown,schema:Schema,field='') {
     if(!value.trim() || value.length>limit)invalid('An extracted field is empty or too long.')
   }
 }
-function normalized(value:string) {
-  return value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,' ').trim()
-}
-export function validateDraft(value:unknown,db:Snapshot,_repId:string,typed?:string,asOf=new Date(Date.now()+19800000).toISOString()):VisitDraft {
-  validateShape(value,draftSchema)
+export function validateDraft(value:unknown,db:Snapshot,_repId:string,typed?:string,asOf=new Date().toISOString()):VisitDraft {
+  // Older recorded fixtures predate balance observations. Keep their original shape.
+  const legacy = value && typeof value==='object' && !Array.isArray(value) && !('balanceEvidence' in value)
+  validateShape(legacy ? {...value,balanceEvidence:null} : value,draftSchema)
   const draft=structuredClone(value) as VisitDraft
   if (typed) draft.transcript=typed
   const transcript=normalized(draft.transcript)
   if(!transcript)invalid('The transcript is empty.')
+  if (draft.balanceEvidence && (!normalized(draft.balanceEvidence) || !transcript.includes(normalized(draft.balanceEvidence))))
+    invalid('Balance wording could not be found in the transcript.')
   const ask=(q:string)=>{if(!draft.questions.includes(q))draft.questions.push(q)}
   const allItems=[...draft.orders,...draft.declined,...draft.stockOuts]
   for (const field of [draft.customer,...allItems,...draft.commitments,...draft.nextActions,...draft.competitorSignals]){
@@ -63,20 +64,31 @@ export function validateDraft(value:unknown,db:Snapshot,_repId:string,typed?:str
   for(const o of draft.orders){
     if(o.previousQuantity!==null && !(Number.isFinite(o.previousQuantity) && o.previousQuantity>0 && o.previousEvidence))
       invalid('A superseded quantity has no supporting excerpt.')
-    if(o.previousEvidence && (o.previousQuantity===null || !transcript.includes(normalized(o.previousEvidence))))
+    if(o.previousEvidence && (o.previousQuantity===null || !normalized(o.previousEvidence) || !transcript.includes(normalized(o.previousEvidence))))
       invalid('Evidence could not be found in the transcript.')
   }
   for(const f of [...draft.commitments,...draft.nextActions])
-    if(f.dateText && !transcript.includes(normalized(f.dateText)))invalid('Date wording could not be found in the transcript.')
+    if(f.dateText && (!normalized(f.dateText) || !transcript.includes(normalized(f.dateText))))invalid('Date wording could not be found in the transcript.')
+  const dateFor=(f:{dateText:string|null,evidence:string})=>f.dateText && normalized(f.evidence).includes(normalized(f.dateText))
+    ? resolveDate(f.dateText,visitDay,f.evidence) : null
   const visitDay=istDate(Date.parse(asOf))
   const customer=draft.customer
-  if(customer?.outletId!=null){
+  if(customer){
     // Any store may be visited by any rep. The database decides identity, never the rep's territory.
     const shop=db.stores.find(s=>s.id===customer.outletId)
-    if(!shop) return invalid('Unknown outlet ID.')
-    const duplicates=db.stores.filter(s=>s.name===shop.name)
-    if(duplicates.length>1 && !normalized(customer.evidence).includes(normalized(shop.area)) &&
-        !normalized(customer.evidence).includes(normalized(shop.id)))customer.outletId=null
+    if(customer.outletId!=null && !shop) return invalid('Unknown outlet ID.')
+    // A valid ID alone is not evidence. Only a unique, explicit match in the
+    // actual excerpt can preselect an outlet. The rep can always choose manually.
+    const heard=' '+normalized(customer.evidence)+' '
+    const mentions=(s:string)=>heard.includes(' '+normalized(s)+' ')
+    const named=db.stores.filter(s=>mentions(s.name))
+    const ids=db.stores.filter(s=>mentions(s.id))
+    const matches=named.length>1 ? named.filter(s=>mentions(s.area)) : named
+    const match=ids.length ? ids : matches
+    const chosen=match[0]
+    customer.outletId=match.length===1 && (!shop || chosen===shop) && (!named.length || named.includes(chosen)) &&
+      (matches.length!==1 || matches[0]===chosen) && (ids.length>0 || normalized(customer.name)===normalized(chosen.name))
+      ? chosen.id : null
   }
   if (!customer?.outletId)ask('Which outlet and locality did you visit?')
   for(const item of allItems){
@@ -87,6 +99,13 @@ export function validateDraft(value:unknown,db:Snapshot,_repId:string,typed?:str
   const seen=new Set<string>()
   for(const line of draft.orders){
     if(line.skuId && (blocked.has(line.skuId)||seen.has(line.skuId))) invalid('Conflicting or repeated order lines.')
+    // A real but unrelated SKU is still a guess. Require the name and distinguishing
+    // pack in the excerpt. Any loose / conflicting match goes back to the rep.
+    const product=db.products.find(p=>p.id===line.skuId)
+    if(product && !groundedProduct(line,product,db)){
+      line.skuId=null
+      ask('Check the catalogue match for '+line.name+'.')
+    }
     if(line.skuId)seen.add(line.skuId)
     if(line.quantity!==null && !(line.quantity>0 && line.quantity<=1000000))invalid('Invalid quantity.')
     if(!line.quantity||!line.unit)ask('What final quantity and unit for '+line.name+'?')
@@ -98,15 +117,31 @@ export function validateDraft(value:unknown,db:Snapshot,_repId:string,typed?:str
     if(c.date!==null && (!/^\d{4}-\d{2}-\d{2}$/.test(c.date)||!Number.isFinite(dayStart(c.date))||
       istDate(dayStart(c.date))!==c.date))invalid('Invalid commitment date.')
     // Deterministic IST resolution from the spoken wording. Vague or unsupported wording stays unresolved.
-    c.date=c.dateText?resolveDate(c.dateText,visitDay):null
+    c.date=dateFor(c)
     if(!c.date)ask('When is “'+c.action+'” due?')
     if(!c.person)ask('Who is responsible for “'+c.action+'”?')
   }
-  for(const a of draft.nextActions)a.date=a.dateText?resolveDate(a.dateText,visitDay):null
+  for(const a of draft.nextActions)a.date=dateFor(a)
   return draft
 }
 export function replay(db:Snapshot):DraftResult{
   return {source:'sample',model:null,asOf:sample.asOf,draft:validateDraft(sample.draft,db,'REP_01',undefined,sample.asOf)}
+}
+
+function groundedProduct(line:VisitDraft['orders'][number], product:Snapshot['products'][number],db:Snapshot) {
+  const canonical=(s:string)=>normalized(s).replace(/\bdas (?:rupaye|rupee|wala|wale)\b/g,'₹10')
+    .replace(/\bpaanch (?:rupaye|rupee|wala|wale)\b/g,'₹5').replace(/₹\s+/g,'₹')
+    .replace(/(\d)\s+(ml|kg|g|l)\b/g,'$1$2')
+  const name=canonical(product.name), pack=canonical(product.pack)
+  const size=pack.replace(/ (pack|bar)$/,'')
+  const heard=' '+canonical(line.evidence)+' '
+  const label=canonical(line.name)
+  if(!heard.includes(' '+name+' ') || ![name,name+' '+pack,name+' '+size].includes(label)) return false
+  const variants=db.products.filter(p=>canonical(p.name)===name)
+  const sizes=heard.match(/₹\d+|\b\d+(?:ml|g|kg|l)\b/g) ?? []
+  if(sizes.some(s=>!pack.includes(s) || s!==size)) return false
+  if(variants.length===1) return true
+  return heard.includes(' '+size+' ') && variants.filter(p=>canonical(p.pack).replace(/ (pack|bar)$/,'')===size).length===1
 }
 
 function instructions(db:Snapshot,repId:string,asOf:string){
@@ -121,6 +156,7 @@ Transcribe faithfully in Roman Hinglish, including corrections and refusals. For
 Use concise English for discussion, actions, questions and signals. For every evidence field copy a short contiguous substring VERBATIM from the transcript, including key numbers, corrections and locality where relevant. No invented quotes.
 If unclear or unrelated use null, empty lists and specific questions, never force a match. Use only listed IDs. If the name needs a locality, require the actual locality in the note. No match just because a rep has one shop. If multiple packs match and no size is spoken, skuId must be null.
 Orders contain ONLY accepted items. Handle nahi, mat, cancel, mana and changes of mind. Keep only the last accepted quantity; when the customer changed an earlier quantity set previousQuantity to the superseded number and previousEvidence to a short VERBATIM excerpt of that earlier instruction (otherwise both null). "das nahi aath carton" means 8 carton, never 10 or 18. Keep the unit spoken (peti, carton, pack, kg); never convert. "das rupaye wala" is a pack, not a quantity. Never infer prices, compute totals or invent pack sizes.
+Keep an unlisted outlet's actual name and evidence with outletId null. For an explicit product order or requested supply outside the catalogue keep the exact spoken product name in orders with skuId null and the reported quantity and unit or null. Never substitute another variety. Include the product name and pack in its evidence. Copy any explicitly reported prior balance verbatim into balanceEvidence or use null. This is an unverified observation.
 Record explicit final refusals in declined. Silence, an inquiry, a stock-out or a competitor offer is not an order. Never include a rejected SKU in orders. Shortages go into stockOuts. Competitors and schemes go into competitorSignals.
 Commitments must be explicitly promised future actions only. Use person, action, explicitly promised INR amount (number, otherwise null), and YYYY-MM-DD date (otherwise null). Never compute dates: set commitment date to null and copy the spoken date wording (for example Friday, tomorrow, soon) VERBATIM into dateText, or null if none was spoken. The same dateText rule applies to nextActions. The server resolves dates. Existing dues, historical payments and requests are not promises. Do not infer payment, receipt, GPS, attendance, or any unspoken follow-up. No arithmetic on balances. nextActions only when stated. No visit is saved.`
 }
@@ -137,7 +173,7 @@ export function providerError(status:number){
   if(status===404)return new DraftError(502,'model','The configured Gemini model or endpoint is unavailable. Check GEMINI_MODEL.')
   if(status===400||status===422)return new DraftError(502,'rejected','Gemini rejected this request. Check the server key, model and input format.')
   if(status===408||status===504)return new DraftError(504,'timeout','Gemini timed out. Try a shorter note.')
-  return new DraftError(502,'provider','Gemini is unavailable. Please try again later.')
+  return new DraftError(502,'provider','Gemini returned HTTP '+status+'. The service may be busy. Wait a moment before retrying.')
 }
 export async function extract(input:Input,db:Snapshot,repId:string,options=config(),cancel?:AbortSignal):Promise<DraftResult>{
   if(!db.reps.some(r=>r.id===repId))throw new DraftError(400,'rep','Choose a valid field representative.')
@@ -164,7 +200,9 @@ export async function extract(input:Input,db:Snapshot,repId:string,options=confi
     if(e instanceof DraftError)throw e
     if(timeout.aborted||cancel?.aborted||(e as Error).name==='TimeoutError')throw providerError(504)
     if(e instanceof SyntaxError)invalid('Unreadable provider response.')
-    throw new DraftError(502,'network','Cannot reach Gemini. Check the server’s internet connection.')
+    const code=(e as {code?:string})?.code
+    const hint=code && ['ENOTFOUND','EAI_AGAIN','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(code)?' ('+code+')':''
+    throw new DraftError(502,'network','Cannot reach Gemini'+hint+'. Check the server’s internet connection.')
   }
   if(result?.status!=='completed'||!Array.isArray(result.steps))return invalid('Gemini did not complete the extraction.')
   const output=result.steps.findLast((s:{type:string})=>s?.type==='model_output')

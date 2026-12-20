@@ -2,9 +2,16 @@ export interface Rep { id: string; name: string }
 export interface Store {
   id: string; name: string; area: string; contact: string; phone: string
   rep: string; due: number; lat: number; lng: number
+  city?: string; address?: string; category?: string; verification?: 'pending' | 'verified'
+  firstVisit?: string; balanceNote?: string; balanceEvidence?: string
 }
-export interface Product { id: string; name: string; pack: string; category: string; price: number }
-export interface OrderLine { sku: string; qty: number; price: number }
+export interface Product { id: string; name: string; pack: string; category: string; price: number; pricePaise?: number; brand?: string; unit?: 'carton' }
+export interface OrderLine { sku: string; qty: number; price: number; pricePaise?: number }
+export interface ProductRequest {
+  id: string; visit: string; shop: string; rep: string; at: number
+  originalName: string; name: string; qty: number | null; unit: string; brand: string; notes: string; evidence: string
+  status: 'pending' | 'mapped' | 'added' | 'rejected' | 'competitor'; sku: string | null
+}
 export interface Visit {
   id: string; shop: string; rep: string; at: number
   notes: string; next: string; promised: number; deadline: string
@@ -29,6 +36,7 @@ export interface LocationView {
   distanceM: number | null; accuracyM: number | null; capturedAt: number | null
 }
 export interface Snapshot {
+  requests: ProductRequest[]
   today: string; revision: string; reps: Rep[]; stores: Store[]; products: Product[]; visits: Visit[]
   promises: PromiseView[]; followUps: FollowUpView[]; alerts: AlertView[]; locations: LocationView[]
   // Visit ids that have a stored AI extraction, and how many questions each draft left open.
@@ -39,7 +47,8 @@ export interface Snapshot {
 export const DAY = 86400000
 export const istDate = (ms: number) => new Date(ms + 19800000).toISOString().slice(0, 10)
 export const dayStart = (day: string) => Date.parse(day + 'T00:00:00+05:30')
-export const orderTotal = (lines: OrderLine[]) => lines.reduce((s, l) => s + l.qty * l.price, 0)
+export const unitPaise = (p: Pick<Product, 'price' | 'pricePaise'>) => p.pricePaise ?? p.price * 100
+export const orderTotal = (lines: OrderLine[]) => lines.reduce((s, l) => s + l.qty * unitPaise(l), 0) / 100
 export const sum = <T>(rows: T[], value: (row: T) => number) => rows.reduce((s, row) => s + value(row), 0)
 
 export const promiseStatus = (remainingPaise: number, receivedPaise: number, dueDate: string, today: string): PromiseStatus =>

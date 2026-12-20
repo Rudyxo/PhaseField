@@ -35,6 +35,7 @@ const visitCount = () => db.snapshot(now).visits.length
 
 test('same draft id confirmed twice returns the first result and creates no duplicates', () => {
   const { draftId } = newDraft()
+  const before = db.snapshot(now)
   const body = payload(draftId)
   const first = db.confirm(body, now)
   const second = db.confirm({ ...body, lines: [{ sku: 'SKU_01', qty: 3, unit: 'carton' }] }, now + 5000)
@@ -48,6 +49,10 @@ test('same draft id confirmed twice returns the first result and creates no dupl
   expect([count('visit_extractions'), forVisit('payment_promises'), forVisit('follow_ups'), forVisit('manager_alerts')]).toEqual([1, 1, 1, 2])
   // The seeded mirror rows are untouched: 8 promises, 40 follow-ups and 6 alerts, plus this visit's rows.
   expect([count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([9, 41, 8])
+  const after = db.snapshot(now)
+  for (const key of ['promises','followUps','alerts','locations'] as const)
+    expect(after[key].filter(x=>x.visit!==draftId)).toEqual(before[key])
+  expect(after.locations.filter(x=>x.visit===draftId)).toHaveLength(1)
 })
 
 test('a missing or unknown customer blocks confirmation and saves nothing', () => {
@@ -199,6 +204,7 @@ test('the server recalculates totals from database prices and ignores client mon
 
 test('a failure after the inserts rolls everything back and the retry still works', () => {
   const { draftId } = newDraft()
+  const before = db.snapshot(now)
   expect(() => db.confirm(payload(draftId), now, () => { throw new Error('disk full') })).toThrow('disk full')
   expect(visitCount()).toBe(40)
   // Seeded visits are mirrored into these tables since Step 04, so check this visit's rows and the seeded totals.
@@ -206,9 +212,12 @@ test('a failure after the inserts rolls everything back and the retry still work
   expect([count('visit_extractions'), forVisit('payment_promises'), forVisit('follow_ups'), forVisit('manager_alerts')]).toEqual([0, 0, 0, 0])
   expect([count('payment_promises'), count('follow_ups'), count('manager_alerts')]).toEqual([8, 40, 6])
   expect(sql('SELECT * FROM lines WHERE visit=?', draftId)).toHaveLength(0)
+  expect(db.snapshot(now)).toEqual(before)
+  expect(db.evidence(draftId)).toEqual({ai:false})
   const retry = db.confirm(payload(draftId), now)
   expect(retry.replayed).toBeFalse()
   expect(visitCount()).toBe(41)
+  expect(['payment_promises','follow_ups','manager_alerts','visit_locations'].map(forVisit)).toEqual([1,1,2,1])
 })
 
 test('the WhatsApp draft contains only allowlisted customer-safe facts', () => {

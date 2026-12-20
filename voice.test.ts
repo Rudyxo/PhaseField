@@ -134,6 +134,76 @@ test('permission denial and missing microphone explain alternatives',()=>{
  expect(micProblem('NotReadableError')).toContain('busy')
 })
 
+test('temporary audio failure only retries on request, retains identical bytes and expires after two minutes',async()=>{
+  const dialog=Object.assign(new EventTarget(),{
+    open:true,replaceChildren(){},close(){this.open=false;this.dispatchEvent(new Event('close'))},
+    querySelector:(key:string)=>controls[key]??={pause(){},removeAttribute(){},load(){}}
+  })
+  const controls:Record<string,any>={}
+  const click=(note:string)=>{
+    Object.defineProperty(dialog,'closest',{configurable:true,value:()=>({dataset:{note}})})
+    dialog.dispatchEvent(new Event('click'))
+  }
+  const realWindow=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const realFetch=globalThis.fetch
+  const calls:string[]=[]
+  let expire:(()=>void)|undefined,markup=''
+  const stage=Object.assign(new EventTarget(),{setInterval,clearInterval,clearTimeout,
+    setTimeout:(fn:()=>void,ms:number)=>{
+      if(ms===120000) expire=fn
+      return 0
+    }})
+  Object.defineProperty(globalThis,'window',{value:stage,configurable:true})
+  globalThis.fetch=(async (_url:string,request:RequestInit)=>{
+    const blob=request.body as Blob
+    calls.push(blob.type+' '+await blob.text())
+    return Response.json({code:'provider',error:'Gemini returned HTTP 503.'},{status:502})
+  }) as typeof fetch
+  try{
+    openNote(dialog as unknown as HTMLDialogElement,(_,html)=>{markup=html},db.snapshot(),'REP_01','upload')
+    controls['#audioFile'].files=[new File(['test speech'],'note.wav',{type:'audio/wav'})]
+    controls['#audioFile'].onchange()
+    click('analyze')
+    click('analyze')
+    await Bun.sleep(5)
+    expect(calls).toEqual(['audio/wav test speech'])
+    expect(markup).toContain('Retry same recording')
+    expect(markup).toContain('Discard')
+    click('analyze')
+    await Bun.sleep(5)
+    expect(calls).toEqual(['audio/wav test speech','audio/wav test speech'])
+    expect(expire).toBeDefined()
+    expire!()
+    expect(markup).toContain('expired')
+    expect(markup).not.toContain('Retry same recording')
+    expect(db.snapshot().visits).toHaveLength(40)
+    click('discard')
+    expect(dialog.open).toBeFalse()
+  } finally {
+    if(dialog.open)dialog.close()
+    globalThis.fetch=realFetch
+    if(realWindow)Object.defineProperty(globalThis,'window',realWindow)
+    else Reflect.deleteProperty(globalThis,'window')
+  }
+})
+
+test('reset while Gemini is processing invalidates the result before a draft can be issued',async()=>{
+  const server=await launch(db,0,mock(async()=>{
+    db.reset()
+    return completion(sample())
+  }))
+  try {
+    const origin=server.url.origin
+    const response=await fetch(origin+'/api/drafts?rep=REP_01',{method:'POST',headers:{origin,'x-phasefield':'draft',
+      'content-type':'application/json'},body:JSON.stringify({text:sample().transcript})})
+    expect(response.status).toBe(409)
+    const data=await response.json()
+    expect(data.code).toBe('reset')
+    expect(data.draftId).toBeUndefined()
+    expect(db.snapshot().visits).toHaveLength(40)
+  }finally{server.stop(true)}
+})
+
 test('simulated MediaRecorder stops tracks, previews the blob, re-records and releases temporary URLs',async()=>{
   const controls:Record<string,any>={}
   const domEvents=new EventTarget()

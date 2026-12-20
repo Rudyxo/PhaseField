@@ -16,8 +16,8 @@ From this folder, run `bun run dev` and keep that terminal open. Use the URLs pr
 
 1. Put GEMINI_API_KEY in the ignored local `.env` next to package.json. Keep `.env.example` blank for the key. GEMINI_MODEL defaults to `gemini-3.8-flash`. Restart the server after configuration changes. Run `bun run check:gemini` for one optional live request using fictional text and a temporary in-memory database. This can use provider quota.
 2. On the field desk, choose **Record visit** and allow the microphone on localhost. Stop after speaking and listen before you submit. Recording stops after two minutes. Alternatively choose **Upload audio** (8 MB maximum) or **Type note**.
-3. **Create live draft** sends the note to the local backend, which sends one Gemini request containing the input, time, assigned fictional outlets and product labels. It omits trade prices, contact fields, prior balances and coordinates. Use only fictional notes. The demo rep selector has no authentication.
-4. Review the evidence, final quantities, declined items and unresolved questions. A voice or text draft never updates SQLite. You can edit the transcript as text for a new request. Discard closes the draft. Audio is held in memory for preview and submission, then released even on failure. The server does not save uploads and requests stateless processing with `store: false`. Provider policies still apply. Retry using a fresh recording or reselect a file.
+3. **Create live draft** submits one Gemini request per attempt. The input, IST timestamp, fictional outlet names, localities, IDs and product labels are included. The server omits database balances, prices, contacts and location readings. Anything you say or type is part of the note. Use fictional notes only.
+4. Check the evidence, quantities, pack sizes, outlet and promises. Only **Confirm & Update** writes the reviewed visit. Edits to the transcript create a new extraction request. The browser keeps the audio in memory for up to two minutes after a recoverable error. **Retry same recording** resubmits once. Success, expiry, discard and closing the dialog release the audio. PhaseField saves no uploads. Provider policies still apply.
 5. **Replay sample** explicitly loads the saved fictional transcript and draft for Aarav on 20 December 2026, without calling Gemini or playing a recording. It showcases a correction from ten cartons to eight and a declined Monaco order.
 
 ## Manual demo walkthrough
@@ -26,15 +26,44 @@ From this folder, run `bun run dev` and keep that terminal open. Use the URLs pr
 2. Open Gupta General Store in Vaishali Nagar (SHOP_03). This is distinct from the Mansarovar outlet.
 3. Choose **Start visit** and **Add product**. Select Parle-G ₹10 (SKU_01) and enter 8 cartons. The booking is ₹7,680 at ₹960 per carton.
 4. Enter a ₹10,000 payment promise and a future date. Add a discussion note, next step and internal market alert. Confirm once.
-5. The manager view refreshes every three seconds when visible. Verify a ₹7,680 increase in bookings, one additional visit and a ₹10,000 increase in promises. The customer still owes ₹18,000 on earlier invoices, including ₹8,000 without a promise.
+5. The manager view checks every two seconds when visible. Verify a ₹7,680 increase in bookings, one additional visit and a ₹10,000 increase in promises. The customer still owes ₹18,000 on earlier invoices, including ₹8,000 without a promise.
 6. **Demo data → Reset demo data → Reset demo** discards added demo records and regenerates the original 20 stores, 30 products, 5 reps and 40 visits relative to today in Jaipur. Reopening the app does not reset the data.
 
 ## Scope
 
-Bun serves the three routes and a TypeScript bundle. SQLite stores only fictional records in the ignored `data/demo.sqlite` file. Prices are whole INR per carton. Retail pack labels are descriptive. Booking an order neither issues an invoice nor records a payment. Contacts are non-dialable demo identifiers. The app does not send messages.
+Bun serves the three routes and a TypeScript bundle. SQLite stores fictional records in the ignored `data/demo.sqlite` file. Seed prices are whole rupees per carton. Manager-entered prices and new SKU line prices are stored in integer paise. Booking leaves prior balances unchanged. Enter fictional contacts only. The app does not send messages.
 
-Only **Manual visit** or **Log visit** on the profile can write a visit. GPS checks, receipt settlement and outbound messaging are outside this checkpoint. Do not enter production data.
+## Controlled master data checkpoint
+
+Run `bun run master-rehearsal.ts` and open [the isolated field desk](http://127.0.0.1:3128/rep). Choose **Sample replay (demo)**. This process uses in-memory SQLite, has no live AI connection and loses its changes on exit. Restart it for a clean rehearsal.
+
+1. **Aarav** registers Amber Lane Foods in Sindhi Camp, Jaipur. Confirm once and verify the first visit in Customers and the new outlet in Manager. The reported ₹3,200 stays unverified. Opening dues stay ₹0.
+2. **Diya** moves five cartons of Nova Pear into product requests. Eight cartons of Parle-G book ₹7,680. Inspect the manager queue and WhatsApp preview. A manager decision leaves this order unchanged.
+3. **Kabir** must choose a Gupta locality. Discard the draft to leave the visit count unchanged.
+
+Manager verification and catalogue decisions are simulated. Selling units remain carton-only. Other reported units can be retained as demand. The new balance field and product matching still need live Gemini validation with fictional typed and microphone notes. Check the transcript against every suggestion. If extraction fails, use the labelled rehearsal. No live extraction is required for the regression suite.
+
+For recovery, stop Bun, check `git status`, then run `bun test` and `bun run start` from this checkpoint. Before opening a pre-upgrade database, back up the entire ignored `data` folder with Bun stopped. The migration is additive. Use a matching backup with older code. Never reset a database to recover unsaved work. After restart, recreate an expired draft only after checking the customer timeline for a prior confirmation.
+
+This is a localhost demo with no sign-in or role enforcement. Any local operator can switch reps, see the fictional records, simulate receipts or reset this demo. Keep it off public networks. Manual entries are restricted to assigned outlets. A reviewed note can select another outlet while preserving its visiting rep. Optional one-time device location indicates proximity only. Sample locations are fictional. Customer recaps support preview and copy only.
+
+For isolated QA set `$env:PHASEFIELD_REHEARSAL='1'` in a separate PowerShell window before starting the server. This opens `data/rehearsal.sqlite`. Both databases are ignored by Git. Unconfirmed drafts live in server memory and expire on restart, reset or eviction. Confirmed visits and simulated receipts survive restarts.
 
 ## Tests
+
+### Local checkpoint recovery
+
+If the main branch still points to `5b4e4d2`, the file `PhaseField-master-data.bundle` contains the next commit. From the WIC folder, run the following commands to recover it in a separate folder without overwriting ongoing edits. The original repository supplies the parent commit.
+
+```powershell
+git bundle verify ./PhaseField-master-data.bundle
+git fetch ./PhaseField-master-data.bundle refs/heads/main:refs/heads/phasefield-master-data
+git worktree add ../PhaseField-recovered phasefield-master-data
+Set-Location ../PhaseField-recovered
+bun test
+bun run master-rehearsal.ts
+```
+
+### Regression suite
 
 Run `bun test`. Tests use isolated memory or temporary databases, exercise the local HTTP server and check initial view markup using a minimal document stub. They do not reset the working demo or perform visual browser testing.

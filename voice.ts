@@ -25,7 +25,7 @@ export function micProblem(name:string){
 
 type Display=(title:string,body:string)=>void
 const button=(act:string,label:string,icon:string,style='white')=>`<button type="button" class="btn ${style}" data-note="${act}">${i(icon)}${label}</button>`
-const privacy='<sub class="privacy">Create live draft sends this note, store names with localities and the product catalog to Gemini. Balances and contacts are not sent. No CRM updates. PhaseField keeps no recording after processing.</sub>'
+const privacy='<sub class="privacy">Create live draft sends the note and fictional catalog to Gemini. Audio stays in memory for up to two minutes after a temporary error so you can retry. Close to discard.</sub>'
 const tabs=(mode:string)=>`<div class="note-tabs">${tools.map(([v,icon,label])=>
   `<button data-note="${v==='record'?'idle':v}" aria-pressed="${v===mode}">${i(icon,16)}${label}</button>`).join('')}</div>`
 
@@ -38,6 +38,7 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
   let stream:MediaStream|undefined
   let timer:number|undefined
   let audio:Blob|undefined
+  let expiry:number|undefined
   let objectURL=''
   let audioCtx:AudioContext|undefined
   let raf=0
@@ -47,7 +48,8 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
   const get=<T extends HTMLElement=HTMLElement>(selector:string)=>dialog.querySelector<T>(selector)!
   const display=(html:string,title='Visit note')=>show(title,`<div class="note-panel">${html}</div>`)
   const stopTracks=()=>{if(raf&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(raf);raf=0;audioCtx?.close().catch(()=>{});audioCtx=undefined;stream?.getTracks().forEach(track=>track.stop());stream=undefined}
-  function release(){
+  function release(keepAudio=false){
+    if(expiry!==undefined){window.clearTimeout(expiry);expiry=undefined}
     window.clearInterval(timer)
     if(recorder){
       recorder.onstop=recorder.ondataavailable=recorder.onerror=null
@@ -55,7 +57,7 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
       recorder=undefined
     }
     stopTracks()
-    audio=undefined
+    if(!keepAudio)audio=undefined
     if(objectURL){
       const player=get<HTMLAudioElement>('audio')
       if(player){ player.pause(); player.removeAttribute('src'); player.load() }
@@ -73,7 +75,18 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
   }
   dialog.addEventListener('close',cleanup,{signal})
   window.addEventListener('pagehide',cleanup,{signal})
-  function error(message:string){
+  function error(message:string,retry=false){
+    if(retry && audio){
+      const token=generation
+      display(`<div role="alert">${escape(message)}</div>
+        <p>No visit saved. Audio is held only in this tab for two minutes. Closing discards it.</p>
+        <div class="note-buttons">${button('analyze','Retry same recording','reset','primary')}${button('discard','Discard','x')}
+        ${button('text','Type note','edit')}${button('sample','Replay sample','play')}</div>`,'Live draft unavailable')
+      expiry=window.setTimeout(()=>{
+        if(token===generation && dialog.open)error('The retry window expired. Record again or choose a file.')
+      },120000)
+      return
+    }
     release()
     display(`<div role="alert">${escape(message)}</div>
       <p>No visit has been saved.${mode==='record'||mode==='upload'?' Audio has been discarded.':''}</p>
@@ -181,7 +194,7 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
     }
     const source=sample?'sample':audio?'audio':'text'
     const options:RequestInit=sample?{}:{method:'POST',headers:{'X-PhaseField':'draft','Content-Type':audio?.type||'application/json'},body:audio||JSON.stringify({text})}
-    release()
+    release(source==='audio')
     const controller=new AbortController()
     request=controller
     const timeout=window.setTimeout(()=>controller.abort(),CLIENT_MS)
@@ -198,17 +211,19 @@ export function openNote(dialog:HTMLDialogElement,show:Display,db:Snapshot,repId
       const res=await fetch(sample?'/api/drafts/sample?rep='+encodeURIComponent(repId):'/api/drafts?rep='+encodeURIComponent(repId),{...options,signal:controller.signal})
       const result=await res.json().catch(()=>null)
       if(token!==generation||!dialog.open)return
-      if(!res.ok||result?.source!==source)return error(result?.error||(res.status===413?'Audio is above the 8 MB limit.':'The local draft service is unavailable. Restart PhaseField and try again.'))
+      if(!res.ok||result?.source!==source)return error(result?.error||(res.status===413?'Audio is above the 8 MB limit.':'The local draft service is unavailable. Restart PhaseField and try again.'),
+        ['quota','timeout','network','provider','invalid_draft'].includes(result?.code) || (!result?.code && res.status>=500))
+      release()
       text=result.draft.transcript
       display(reviewMarkup(result,db,repId), sample?'Sample visit draft':'Live visit draft')
       bindReview(dialog,result,db,repId,signal,(title,html)=>display(html,title))
     }catch{
-      if(token===generation&&dialog.open)error(controller.signal.aborted?'Request timed out. Try a shorter note.':'Could not reach PhaseField. Check the local server.')
+      if(token===generation&&dialog.open)error(controller.signal.aborted?'Request timed out. Try a shorter note.':'Could not reach PhaseField. Check the local server.',true)
     }finally{window.clearInterval(clock);window.clearTimeout(timeout);options.body=null;request=undefined}
   }
 
   function choose(action:string){
-    if(action==='analyze')return processNote()
+    if(action==='analyze')return request ? undefined : processNote()
     if(action==='stop')return
     if(action==='cancel'){request?.abort();dialog.close();return}
     if(action==='sample')return processNote(true)

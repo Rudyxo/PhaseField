@@ -16,6 +16,7 @@ export interface Item extends Evidence {
 export interface VisitDraft {
   transcript:string
   discussion:string
+  balanceEvidence?:string|null
   customer: (Evidence & {name:string; outletId:string|null}) | null
   // previousQuantity/previousEvidence describe a superseded instruction (e.g. 10 corrected to 8).
   orders:(Item & {quantity:number|null; unit:string|null; previousQuantity:number|null; previousEvidence:string|null})[]
