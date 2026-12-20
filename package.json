@@ -1,0 +1,11 @@
+{
+  "name": "phasefield",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run server.ts",
+    "start": "bun run server.ts",
+    "test": "bun test"
+  }
+}

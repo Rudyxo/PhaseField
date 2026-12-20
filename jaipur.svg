@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="256" viewBox="0 0 700 256" fill="none">
+<defs>
+<linearGradient id="sky" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#1741cc"/><stop offset=".58" stop-color="#3369f8"/><stop offset="1" stop-color="#70b2ff"/></linearGradient>
+<linearGradient id="fade"><stop stop-color="#1f50e1"/><stop offset=".3" stop-color="#2154e7" stop-opacity=".94"/><stop offset=".67" stop-color="#184fe1" stop-opacity="0"/></linearGradient>
+<linearGradient id="light" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#fff1b2"/><stop offset="1" stop-color="#ffbf82"/></linearGradient>
+<linearGradient id="shade" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#193fc8" stop-opacity="0"/><stop offset="1" stop-color="#0e2c9f" stop-opacity=".56"/></linearGradient>
+<g id="bay">
+<path fill="#2754c7" stroke="#91c0ff" stroke-width="1" d="M-11 0h22v35h-22z"/>
+<path fill="#4078f3" d="M-9 1H9v32H-9z"/>
+<path d="M-6 27V15q0-3 3-4l3-3 3 3q3 1 3 4v12" fill="#183dad" stroke="#c5e0ff" stroke-width="1.2"/>
+<path d="M-3 25v-9l3-3 3 3v9" fill="#4279ea" stroke="#7cafff"/>
+<path d="M-11 5h22M-13 2h26M-9 30H9M-11 27h22M-8 9v16M8 9v16" stroke="#accfff" stroke-width="1.2"/>
+<path d="M-7 28H7M-7 32H7" stroke="#1c47bf" stroke-width="1.3"/>
+<path d="M-5 23H5v4H-5z" fill="#74a4ff"/>
+<path d="M-3 24v3m3-3v3m3-3v3" stroke="#163bb3"/>
+<path d="M-13 0h26l-3 3h-20z" fill="#c2ddff"/>
+</g>
+<g id="cupola">
+<path d="M-10 0Q-11-7-4-11L0-16l4 5Q11-7 10 0Z" fill="#365fcf" stroke="#c9e2ff" stroke-width="1.2"/>
+<path d="M-5-1q0-8 5-13 5 5 5 13M0-1v-20" stroke="#9ac6ff"/>
+<circle cy="-19" r="1.6" fill="#ffdda5"/>
+<path d="M-12-2h24" stroke="#dfefff" stroke-width="1.5"/>
+</g>
+<g id="tower">
+<path fill="#2854cb" d="M-20 0h40v93h-40z"/>
+<use href="#cupola" transform="scale(1.85)"/>
+<path d="M-13 33V14Q-13 8 0 4q13 4 13 10v19" fill="#1c3caf" stroke="#95c1ff" stroke-width="2"/>
+<path d="M-23 34h46M-20 39h40M-23 1h46M-17 4v29M17 4v29" stroke="#a8cfff" stroke-width="2"/>
+<path d="M-14 44H14v42h-28z" stroke="#7aabff" stroke-width="2"/>
+<use href="#bay" y="48"/>
+</g>
+<path id="bird" d="M0 0q6-2 10 4 2-6 9-7" stroke="#163fae" stroke-width="1.6" stroke-linecap="round"/>
+<g id="tree"><path d="M0 0v38m-13-29L0 21 13 9" stroke="#18389d" stroke-width="3"/><path fill="#183eae" d="M-19 13Q-34 6-22-5q-4-11 10-12 3-11 15-6 10-5 14 10 14 0 8 12 10 13-9 16Q0 26-19 13"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0h700v256H0z"/>
+<circle cx="595" cy="83" r="66" fill="#fff" opacity=".07"/>
+<circle cx="595" cy="83" r="54" fill="#fff" opacity=".12"/>
+<circle cx="595" cy="83" r="44" fill="url(#light)"/>
+<g stroke="#def4ff" stroke-width="1.3" opacity=".6"><path d="M364 77h72m-50-5h35m201-11h50m-21-5h31M536 109h49m-6-5h68M335 110h43"/></g>
+<path d="M252 195 375 120l29 12 52-25 24 13 71-4 48 26 39-25 19 4 43-26v161H237Z" fill="#9dd2ff" opacity=".46"/>
+<path d="M202 240 367 151l47 14 47-34 50 23 61-10 31 13 74-34 23 6v127H202Z" fill="#4c85ef"/>
+<path d="M620 127h12v-10h3v-3h4v3h6v-8h4v-3h4v3h2v9h10v-5h7v12l-52 18z" fill="#6198f2"/>
+<g fill="#285ace"><path d="M316 256v-75h24v-20h19v37h22v-50h40v108zM620 256v-74h24v-12h51v-12h5v98z"/></g>
+<use href="#bird" x="445" y="60"/><use href="#bird" transform="translate(470 40) scale(.68)"/><use href="#bird" transform="translate(420 51) scale(.56)"/>
+<use href="#bird" transform="translate(639 87) scale(.72)"/>
+<path fill="#305de6" d="M371 218h283v38H371z"/>
+<use href="#bay" transform="translate(377 235) scale(-1 1)"/>
+<use href="#bay" transform="translate(400 232) scale(-1 1)"/>
+<use href="#bay" transform="translate(423 229) scale(-1 1)"/>
+<use href="#bay" transform="translate(446 226) scale(-1 1)"/>
+<use href="#bay" transform="translate(469 223) scale(-1 1)"/>
+<use href="#bay" transform="translate(492 220) scale(-1 1)"/>
+<use href="#bay" transform="translate(515 217) scale(1 1)"/>
+<use href="#bay" transform="translate(538 220) scale(1 1)"/>
+<use href="#bay" transform="translate(561 223) scale(1 1)"/>
+<use href="#bay" transform="translate(584 226) scale(1 1)"/>
+<use href="#bay" transform="translate(607 229) scale(1 1)"/>
+<use href="#bay" transform="translate(630 232) scale(1 1)"/>
+<use href="#bay" transform="translate(653 235) scale(1 1)"/>
+<use href="#bay" transform="translate(377 201) scale(-1 1)"/>
+<use href="#cupola" transform="translate(377 201)"/>
+<use href="#bay" transform="translate(400 198) scale(-1 1)"/>
+<use href="#bay" transform="translate(423 195) scale(-1 1)"/>
+<use href="#bay" transform="translate(446 192) scale(-1 1)"/>
+<use href="#bay" transform="translate(469 189) scale(-1 1)"/>
+<use href="#bay" transform="translate(492 186) scale(-1 1)"/>
+<use href="#bay" transform="translate(515 183) scale(1 1)"/>
+<use href="#bay" transform="translate(538 186) scale(1 1)"/>
+<use href="#bay" transform="translate(561 189) scale(1 1)"/>
+<use href="#bay" transform="translate(584 192) scale(1 1)"/>
+<use href="#bay" transform="translate(607 195) scale(1 1)"/>
+<use href="#bay" transform="translate(630 198) scale(1 1)"/>
+<use href="#bay" transform="translate(653 201) scale(1 1)"/>
+<use href="#cupola" transform="translate(653 201)"/>
+<use href="#bay" transform="translate(400 164) scale(-1 1)"/>
+<use href="#cupola" transform="translate(400 164)"/>
+<use href="#bay" transform="translate(423 161) scale(-1 1)"/>
+<use href="#cupola" transform="translate(423 161)"/>
+<use href="#bay" transform="translate(446 158) scale(-1 1)"/>
+<use href="#bay" transform="translate(469 155) scale(-1 1)"/>
+<use href="#bay" transform="translate(492 152) scale(-1 1)"/>
+<use href="#bay" transform="translate(515 149) scale(1 1)"/>
+<use href="#bay" transform="translate(538 152) scale(1 1)"/>
+<use href="#bay" transform="translate(561 155) scale(1 1)"/>
+<use href="#bay" transform="translate(584 158) scale(1 1)"/>
+<use href="#bay" transform="translate(607 161) scale(1 1)"/>
+<use href="#cupola" transform="translate(607 161)"/>
+<use href="#bay" transform="translate(630 164) scale(1 1)"/>
+<use href="#cupola" transform="translate(630 164)"/>
+<use href="#bay" transform="translate(446 124) scale(-1 1)"/>
+<use href="#cupola" transform="translate(446 124)"/>
+<use href="#bay" transform="translate(469 121) scale(-1 1)"/>
+<use href="#cupola" transform="translate(469 121)"/>
+<use href="#bay" transform="translate(492 118) scale(-1 1)"/>
+<use href="#bay" transform="translate(515 115) scale(1 1)"/>
+<use href="#bay" transform="translate(538 118) scale(1 1)"/>
+<use href="#bay" transform="translate(561 121) scale(1 1)"/>
+<use href="#cupola" transform="translate(561 121)"/>
+<use href="#bay" transform="translate(584 124) scale(1 1)"/>
+<use href="#cupola" transform="translate(584 124)"/>
+<use href="#bay" transform="translate(492 84) scale(-1 1)"/>
+<use href="#cupola" transform="translate(492 84)"/>
+<use href="#bay" transform="translate(515 81) scale(1 1)"/>
+<use href="#cupola" transform="translate(515 81)"/>
+<use href="#bay" transform="translate(538 84) scale(1 1)"/>
+<use href="#cupola" transform="translate(538 84)"/>
+<use href="#cupola" transform="translate(458 116) scale(0.55)"/><use href="#cupola" transform="translate(515 116) scale(0.55)"/><use href="#cupola" transform="translate(572 116) scale(0.55)"/>
+<use href="#tower" transform="translate(371 187) scale(1.45)"/>
+<use href="#tower" transform="translate(659 187) scale(1.45)"/>
+<path fill="url(#shade)" d="M300 148h400v108H300z"/>
+<g opacity=".93"><use href="#tree" transform="translate(339 237) scale(1.2)"/><use href="#tree" x="376" y="249"/><use href="#tree" transform="translate(692 231) scale(1.65)"/><use href="#tree" x="653" y="250"/></g>
+<path fill="url(#fade)" d="M0 0h700v256H0z"/>
+</svg>

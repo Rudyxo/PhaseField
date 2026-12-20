@@ -1,0 +1,53 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.env
+.npmrc
+.aws/
+.secrets/
+secrets/
+secrets.*
+credentials*
+*.pem
+*.key
+*.p12
+*.pfx
+*.local
+
+# Local runtime state and SQLite sidecars
+data/
+*.sqlite*
+*.db
+*.db3
+*.db-*
+*-wal
+*-shm
+*-journal
+*.log
+
+# Visit recordings
+recordings/
+*.webm
+*.wav
+*.mp3
+*.mp4
+*.m4a
+*.aac
+*.amr
+*.ogg
+*.opus
+*.flac
+
+# Dependencies, build output and machine-specific files
+node_modules/
+dist/
+build/
+out/
+coverage/
+.cache/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
