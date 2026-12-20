@@ -1,5 +1,6 @@
 import { DAY, dayStart, istDate, sum, type Snapshot, type Visit } from './model'
 import { icon as i } from './icons'
+import { captureBar, openNote } from './voice'
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const app = $('#app')
@@ -94,13 +95,13 @@ function fieldDesk() {
   const pct=Math.round(done.size/list.length*100)
   const route=[...pending,...list.filter(s=>done.has(s.id))]
     .filter(s=>routeFilter==='All'||(routeFilter==='Visited')===done.has(s.id))
-  return title(`Good ${greeting}, ${rep().name.split(' ')[0]}`,catalogButton+actionBtn(next?.id))+
+  return title(`Good ${greeting}, ${rep().name.split(' ')[0]}`,catalogButton+smallBtn('log','Manual visit','plus'))+
   `<div class="grid">
     <section class="hero">
       <div class="eyebrow">${i('route',18)} ${next?'Next stop':'Daily route complete'}</div>
       <h2>${next?next.name:'All outlets visited'}</h2>
       <div class="hero-meta">${next?`${i('pin',16)}${next.area} <span></span> ${next.due?money(next.due)+' due':'No dues'}`:'Your visit history is up to date.'}</div>
-      <div class="hero-actions">${next?`<button class="btn" data-do="log" data-id="${next.id}">Start visit ${i('arrow',17)}</button>
+      <div class="hero-actions">${next?`<button class="btn" data-do="voice" data-id="record">${i('mic',18)} Record visit</button>
         <button class="hero-link" data-do="profile" data-id="${next.id}">View profile</button>`:
         `<button class="btn" data-do="history" data-id="${repId}">View history ${i('arrow')}</button>`}</div>
     </section>
@@ -113,6 +114,7 @@ function fieldDesk() {
         <div><span>${i('wallet',17)} Total dues</span><strong>${money(sum(list,s=>s.due))}</strong></div>
       </div>
     </section>
+    ${captureBar()}
     <section class="card">
       <div class="section-head padded"><h2>My outlets <small>${list.length}</small></h2>${segment('filter',['All','Pending','Visited'],routeFilter)}</div>
       <div class="rows">${route.map(s=>`<button class="row" data-do="profile" data-id="${s.id}">
@@ -333,6 +335,7 @@ document.addEventListener('click',async e=>{
   if(!btn) return
   const id=btn.dataset.id||''
   switch(btn.dataset.do) {
+    case 'voice':openNote(dialog,modal,db,repId,id);break
     case 'close': dialog.close(); break
     case 'filter': routeFilter=id;render();break
     case 'period': period=parseInt(id)||1;render();break

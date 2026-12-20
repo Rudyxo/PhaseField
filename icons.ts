@@ -1,4 +1,9 @@
 const symbols: Record<string,string> = {
+  mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
+  stop:'<rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/>',
+  play:'<path d="m7 4 12 8-12 8z"/>',
+  upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>',
+  edit:'<path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4M12 21h9"/>',
   desk:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   chart:'<path d="M3 3v16a2 2 0 0 0 2 2h16M8 15v-4m5 4V5m5 10V8"/>',
   users:'<circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 3.5a4 4 0 0 1 0 7.5m2 4q4 1 4 5"/>',

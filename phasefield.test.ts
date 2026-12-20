@@ -112,7 +112,7 @@ test('browser bundle produces each initial view with the real server snapshot',a
   const server=await launch(db,0)
   try {
     const js=await (await fetch(new URL('/client.js',server.url))).text()
-    for (const [pathname,label] of [['/rep','Start visit'],['/manager','Team performance'],['/customers','Mehta Kirana']]){
+    for (const [pathname,label] of [['/rep','Record visit'],['/manager','Team performance'],['/customers','Mehta Kirana']]){
       const app={innerHTML:'',addEventListener(){}}
       const document={querySelector:()=>app,addEventListener(){},body:{classList:{remove(){}}}}
       const window={setInterval(){}}

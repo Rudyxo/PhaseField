@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun run server.ts",
     "start": "bun run server.ts",
+    "check:gemini": "bun run check-gemini.ts",
     "test": "bun test"
   }
 }

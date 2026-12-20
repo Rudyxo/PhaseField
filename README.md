@@ -1,6 +1,6 @@
 # PhaseField
 
-Local Jaipur field-sales demo for WIC. Requires Bun (tested with 1.4.3). All code, icons and artwork run locally. No dependencies to install, API key or account needed.
+Local Jaipur field-sales demo for WIC. Requires Bun (tested with 1.4.3). No dependencies to install. Manual entry and sample replay work without an account. Live drafts require a Gemini API key and internet access.
 
 ## Run
 
@@ -12,7 +12,15 @@ From this folder, run `bun run dev` and keep that terminal open. Use the URLs pr
 | Manager | http://127.0.0.1:3000/manager | Inspect bookings, promises, alerts and daily trends |
 | Customers | http://127.0.0.1:3000/customers | Search by name, location or ID and open the visit history |
 
-## Demo walkthrough
+## Voice and text drafts
+
+1. Put GEMINI_API_KEY in the ignored local `.env` next to package.json. Keep `.env.example` blank for the key. GEMINI_MODEL defaults to `gemini-3.8-flash`. Restart the server after configuration changes. Run `bun run check:gemini` for one optional live request using fictional text and a temporary in-memory database. This can use provider quota.
+2. On the field desk, choose **Record visit** and allow the microphone on localhost. Stop after speaking and listen before you submit. Recording stops after two minutes. Alternatively choose **Upload audio** (8 MB maximum) or **Type note**.
+3. **Create live draft** sends the note to the local backend, which sends one Gemini request containing the input, time, assigned fictional outlets and product labels. It omits trade prices, contact fields, prior balances and coordinates. Use only fictional notes. The demo rep selector has no authentication.
+4. Review the evidence, final quantities, declined items and unresolved questions. A voice or text draft never updates SQLite. You can edit the transcript as text for a new request. Discard closes the draft. Audio is held in memory for preview and submission, then released even on failure. The server does not save uploads and requests stateless processing with `store: false`. Provider policies still apply. Retry using a fresh recording or reselect a file.
+5. **Replay sample** explicitly loads the saved fictional transcript and draft for Aarav on 20 December 2026, without calling Gemini or playing a recording. It showcases a correction from ten cartons to eight and a declined Monaco order.
+
+## Manual demo walkthrough
 
 1. Start with Aarav Sharma. Open the manager screen in a second window.
 2. Open Gupta General Store in Vaishali Nagar (SHOP_03). This is distinct from the Mansarovar outlet.
@@ -25,7 +33,7 @@ From this folder, run `bun run dev` and keep that terminal open. Use the URLs pr
 
 Bun serves the three routes and a TypeScript bundle. SQLite stores only fictional records in the ignored `data/demo.sqlite` file. Prices are whole INR per carton. Retail pack labels are descriptive. Booking an order neither issues an invoice nor records a payment. Contacts are non-dialable demo identifiers. The app does not send messages.
 
-This checkpoint supports manual visit entry. Voice extraction, GPS checks, receipt settlement and outbound integrations are outside this checkpoint. The environment example reserves fields for later use. Do not enter production data.
+Only **Manual visit** or **Log visit** on the profile can write a visit. GPS checks, receipt settlement and outbound messaging are outside this checkpoint. Do not enter production data.
 
 ## Tests
 
